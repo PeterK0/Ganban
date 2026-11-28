@@ -262,6 +262,7 @@ export default function ProjectsOverview({
     <button
       key={pk(r.project)}
       onClick={() => selectProject(r.project)}
+      data-leap={r.project.name}
       className={`g-card g-glint text-left p-5 flex flex-col gap-3.5 min-w-0 transition-colors hover:border-gold/55 ${projectColorClass(r.project)}`}
     >
       <span className="flex items-center gap-2.5 w-full">
@@ -469,6 +470,7 @@ export default function ProjectsOverview({
                     <tr
                       key={pk(r.project)}
                       onClick={() => selectProject(r.project)}
+                      data-leap={r.project.name}
                       className={`h-[58px] border-b border-gilt-b last:border-b-0 hover:bg-surface-0 cursor-pointer ${projectColorClass(r.project)}`}
                     >
                       <td className="px-3.5">

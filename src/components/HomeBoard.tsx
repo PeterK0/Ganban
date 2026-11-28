@@ -1,11 +1,13 @@
 import { memo, useState, useEffect, useMemo, useRef } from 'react';
+import { itemMark } from './keyboard/bus';
 import { useDataPulse } from '../lib/livePulse';
 import { useAppStore } from '../store/appStore';
 import { listWorkspaces, LOCAL_ID } from '../lib/workspaces';
 import { wsGetTasks, wsGetEvents, wsGetProjectStats, wsGetProjectEvents, wsMyAssignments } from '../lib/workspaceData';
 // data is fetched per-workspace via workspaceData (K2 cross-workspace).
 import type { Task, Event, Project, ProjectStats, MyAssignment } from '../types';
-import DetailPane, { useDetailStack } from './DetailPane';
+import DetailPane from './DetailPane';
+import { useHostBoundPane } from './useHostBoundPane';
 import ScrollArea from './ScrollArea';
 import { PopoverShell, PopoverRow, STAT_CELL } from './HomePopover';
 import SecretaryWidget from './SecretaryWidget';
@@ -15,6 +17,9 @@ import { ResizablePane, Card, DecoHeading } from './gilt';
 import { projectColorClass, projectInitial } from '../lib/projectColor';
 import StatusChips from './StatusChips';
 import { countByStatus, parseStatusSelection, statusBucket, statusPasses, type Status } from './statusFilter';
+import { NewButtons, NewItemDialog, type Created } from './NewInProject';
+import type { NewKind } from '../lib/newItem.pure';
+import { notify } from '../store/notifications';
 
 function fmtHours(seconds: number): string {
   if (!seconds) return '0h';
@@ -116,10 +121,14 @@ function HomeBoard({
   };
   // composite event keys 'workspace:eventId' for the filtered project.
   const [filterEventIds, setFilterEventIds] = useState<Set<string> | null>(null);
-  const detail = useDetailStack({ scope: 'home', onShow: (show) => setDetailHidden(!show) });
+  // Home shows every workspace's items: showing one makes its workspace active, so the pane's
+  // editors read and write its own host (useHostBoundPane).
+  const { detail, flush: detailFlush } = useHostBoundPane({ scope: 'home', onShow: (show) => setDetailHidden(!show) });
   // The right-hand detail pane is collapsible (hidden by default — the Home
   // board gets the full width until the user opens something or toggles it).
   const [detailHidden, setDetailHidden] = useState(true);
+  // The "New task / event / area" form, when open.
+  const [newKind, setNewKind] = useState<NewKind | null>(null);
 
   const activeProjects = useMemo(() => projects.filter((p) => !p.archived), [projects]);
 
@@ -318,6 +327,24 @@ function HomeBoard({
 
   const toggle = (k: CardKey) => setOpenCard((c) => (c === k ? null : k));
 
+  /** A new task or event opens in the detail pane, and the board refetches so it shows. */
+  const onCreated = (c: Created) => {
+    setNewKind(null);
+    if (c.kind === 'task') openTask(c.task);
+    else if (c.kind === 'event') {
+      // The filtered board shows the project's events only: count the new one in.
+      if (filterProject && pk(filterProject) === pk(c.project)) {
+        setFilterEventIds((prev) => new Set([...(prev ?? []), eventKey(c.event)]));
+      }
+      openEvent(c.event);
+    } else {
+      // An area shows in its project's preview, with the project's other areas.
+      openProject(c.project);
+      notify({ kind: 'success', title: `Area “${c.area.name}” added to ${c.project.name}` });
+    }
+    void load();
+  };
+
   /** One "Assigned to you" row. Clicking opens the task in the detail pane
    * when the board has it loaded; the project shows unless the row sits under
    * its project's heading or Home is filtered to that project. */
@@ -329,6 +356,7 @@ function HomeBoard({
       <button
         key={`${a.workspaceId ?? LOCAL_ID}:${a.task_id}`}
         onClick={() => { if (t) { detail.open({ kind: 'task', task: t }); setDetailHidden(false); } }}
+        {...(t ? itemMark('task', t.id, t.workspaceId) : {})}
         onDoubleClick={(e) => { e.stopPropagation(); if (t) setActiveTask(t); }}
         title={t ? 'Click to open · double-click to set as active task' : undefined}
         className={`${ROW} min-h-[48px] ${
@@ -393,20 +421,32 @@ function HomeBoard({
                 <h1 className="g-ptitle text-text">Home</h1>
               )}
             </div>
-            {/* Right: Show/Hide editor toggle */}
-            <button
-              onClick={() => setDetailHidden((v) => !v)}
-              className="g-btn g-btn-gilt"
-              title={detailHidden ? 'Show the detail panel' : 'Hide the detail panel'}
-            >
-              {detailHidden ? (
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
-              ) : (
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
-              )}
-              {detailHidden ? 'Show editor' : 'Hide editor'}
-            </button>
+            {/* Right: the New buttons, then the Show/Hide editor toggle */}
+            <div className="flex items-center gap-2 flex-wrap">
+              <NewButtons onPick={setNewKind} />
+              <button
+                onClick={() => setDetailHidden((v) => !v)}
+                className="g-btn g-btn-gilt"
+                title={detailHidden ? 'Show the detail panel' : 'Hide the detail panel'}
+              >
+                {detailHidden ? (
+                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
+                ) : (
+                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
+                )}
+                {detailHidden ? 'Show editor' : 'Hide editor'}
+              </button>
+            </div>
           </div>
+          {newKind && (
+            <NewItemDialog
+              kind={newKind}
+              projects={projects}
+              preferredKey={filterProject ? pk(filterProject) : null}
+              onClose={() => setNewKind(null)}
+              onCreated={onCreated}
+            />
+          )}
 
           {/* The secretary — owner-only, and only when there's a host to ground
               against (its own in-process daemon or a remote one). */}
@@ -449,7 +489,7 @@ function HomeBoard({
                 <PopoverRow
                   key={taskKey(t)}
                   primary={t.title}
-                  secondary={`${taskProjectName(t)} · ${t.status}`}
+                  secondary={`${taskProjectName(t)} · ${t.status}${t.repeat_every ? ' · ↻ repeats' : ''}`}
                   mark={markOf(t.status)}
                   onClick={() => openTask(t)}
                 />
@@ -697,6 +737,7 @@ function HomeBoard({
       >
         <DetailPane
           controller={detail}
+          flush={detailFlush}
           onChanged={() => void load()}
           onOpenProject={onOpenProject}
           onClose={() => setDetailHidden(true)}

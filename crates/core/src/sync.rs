@@ -183,13 +183,16 @@ async fn apply(db: &Db, mut changes: Vec<IncomingChange>, mode: Mode) -> Result<
 
     // Ingest: synthesize the conflict base from the replica's own bookkeeping.
     // A clean (or untracked) local row leaves base_updated_at None -> the host
-    // wins with no conflict; a dirty row supplies its captured ancestor so the
-    // 3-way merge fires when the host also changed the row.
+    // wins with no conflict; a dirty row supplies its captured ancestor, and
+    // that alone sends it to the 3-way merge (see apply_change).
     if mode == Mode::Ingest {
         for ch in changes.iter_mut() {
             if ch.op == "delete" || !SYNC_TABLES.contains(&ch.entity.as_str()) {
                 continue;
             }
+            // Only the replica's own bookkeeping says whether it has an edit pending.
+            ch.base = None;
+            ch.base_updated_at = None;
             let row_id: Option<i64> =
                 sqlx::query_scalar(&format!("SELECT rowid FROM \"{}\" WHERE sync_uuid = ?", ch.entity))
                     .bind(&ch.sync_uuid)
@@ -322,10 +325,12 @@ async fn apply_change(
         }
     }
 
-    let existing: Option<(i64, i64)> = sqlx::query_as(&format!(
+    let existing: Option<(i64, Option<String>, i64)> = sqlx::query_as(&format!(
         // julianday (not datetime): sub-second precision so two edits in the same
-        // wall-clock second aren't silently mis-classified as no-conflict.
-        "SELECT id, CASE WHEN ? IS NOT NULL AND julianday(updated_at) > julianday(?) THEN 1 ELSE 0 END \
+        // wall-clock second aren't silently mis-classified as no-conflict. It keeps
+        // only milliseconds, so `moved_since` compares the stamps themselves.
+        "SELECT id, CAST(updated_at AS TEXT), \
+                CASE WHEN ? IS NOT NULL AND julianday(updated_at) > julianday(?) THEN 1 ELSE 0 END \
          FROM \"{table}\" WHERE sync_uuid = ?"
     ))
     .bind(ch.base_updated_at.as_deref())
@@ -333,6 +338,21 @@ async fn apply_change(
     .bind(&ch.sync_uuid)
     .fetch_optional(&mut **tx)
     .await?;
+    // Ingest of an upsert: the local row moved since the ancestor exactly when it
+    // is dirty, which is when apply() found a captured ancestor. Timestamps can't
+    // tell: julianday() keeps only milliseconds, the ancestor's updated_at is the
+    // host's clock and the edit's is this device's, and some local writes don't
+    // bump updated_at. Trusting them let a host change overwrite a pending local
+    // edit without a conflict. The 3-way merge still lets the host's value through
+    // wherever the local edit didn't touch the field.
+    let existing = existing.map(|(id, row_ts, moved)| {
+        if mode == Mode::Ingest && ch.op != "delete" {
+            (id, i64::from(ch.base.is_some()))
+        } else {
+            let precise = row_ts.as_deref().zip(ch.base_updated_at.as_deref()).and_then(|(r, b)| moved_since(r, b));
+            (id, precise.map_or(moved, i64::from))
+        }
+    });
 
     if ch.op == "delete" {
         if let Some((id, conflict)) = existing {
@@ -572,6 +592,24 @@ fn three_way(
         // else: only mine changed / both equal / neither -> keep mine (already in data)
     }
     (overrides, clashes)
+}
+
+/// Whether a row stamped `row_ts` changed after its ancestor stamped `base_ts`, to the
+/// microsecond. None when either stamp isn't a time we can read (the SQL answer stands).
+fn moved_since(row_ts: &str, base_ts: &str) -> Option<bool> {
+    Some(parse_stamp(row_ts)? > parse_stamp(base_ts)?)
+}
+
+/// An `updated_at`: RFC 3339 (what the app writes) or SQLite's `YYYY-MM-DD HH:MM:SS[.fff]`, as UTC.
+fn parse_stamp(s: &str) -> Option<chrono::DateTime<Utc>> {
+    let s = s.trim();
+    if let Ok(t) = chrono::DateTime::parse_from_rfc3339(s) {
+        return Some(t.with_timezone(&Utc));
+    }
+    ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"]
+        .iter()
+        .find_map(|f| chrono::NaiveDateTime::parse_from_str(s, f).ok())
+        .map(|n| n.and_utc())
 }
 
 /// The target row (as a JSON object) within the apply transaction.
@@ -951,4 +989,20 @@ pub async fn status(db: &Db) -> Result<Value> {
         "tombstone_count": count("SELECT COUNT(*) FROM tombstones").await,
         "conflict_count": count("SELECT COUNT(*) FROM sync_conflicts").await,
     }))
+}
+
+#[cfg(test)]
+mod stamp_tests {
+    use super::*;
+
+    #[test]
+    fn a_stamp_moves_by_the_microsecond() {
+        // The same millisecond, as julianday() sees it.
+        assert_eq!(moved_since("2026-11-25T22:15:32.553358+00:00", "2026-11-25T22:15:32.552776+00:00"), Some(true));
+        assert_eq!(moved_since("2026-11-25T22:15:32.552776Z", "2026-11-25T22:15:32.552776+00:00"), Some(false));
+        assert_eq!(moved_since("2026-11-25T23:15:32.000001+01:00", "2026-11-25T22:15:32Z"), Some(true));
+        assert_eq!(moved_since("2026-11-25T23:15:32+01:00", "2026-11-25T22:15:32Z"), Some(false));
+        assert_eq!(moved_since("2026-11-25 22:15:33", "2026-11-25T22:15:32.999999Z"), Some(true));
+        assert_eq!(moved_since("yesterday", "2026-11-25T22:15:32Z"), None);
+    }
 }

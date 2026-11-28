@@ -55,6 +55,7 @@ mod pins;
 mod projects;
 mod proposals;
 mod quiz;
+mod search;
 mod share;
 mod tasks;
 mod users;
@@ -73,6 +74,7 @@ const TABLE: &[&[Command]] = &[
     quiz::COMMANDS,
     models::COMMANDS,
     proposals::COMMANDS,
+    search::COMMANDS,
     users::COMMANDS,
     pins::COMMANDS,
     account::COMMANDS,

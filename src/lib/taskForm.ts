@@ -4,6 +4,7 @@
 // another task, closing the editor) goes through these, so they agree on what
 // "edited" means.
 import type { Task, UpdateTaskInput } from '../types';
+import { decodeRule, encodeRule, ruleOf } from './repeat.pure';
 
 export interface TaskForm {
   title: string;
@@ -16,6 +17,8 @@ export interface TaskForm {
   /** `YYYY-MM-DD`, or '' for none. */
   deadline: string;
   areaId: number | undefined;
+  /** The repeat rule as one value (lib/repeat.pure.ts `encodeRule`), or '' for none. */
+  repeat: string;
 }
 
 const dateOnly = (iso?: string | null): string => (iso ? new Date(iso).toISOString().split('T')[0] : '');
@@ -32,6 +35,7 @@ export function formFromTask(task: Task): TaskForm {
     currency: task.currency || '',
     deadline: dateOnly(task.deadline),
     areaId: task.area_id || undefined,
+    repeat: encodeRule(ruleOf(task)),
   };
 }
 
@@ -54,7 +58,7 @@ export const isFormSavable = (form: TaskForm): boolean => form.title.trim() !== 
  * pin has its own save). */
 /** The fields formToUpdate writes: a form save supersedes an older save of these. */
 export const FORM_FIELDS: ReadonlySet<string> = new Set([
-  'title', 'description', 'status', 'priority', 'prefix', 'cost', 'currency', 'deadline', 'area_id',
+  'title', 'description', 'status', 'priority', 'prefix', 'cost', 'currency', 'deadline', 'area_id', 'repeat',
 ]);
 
 export function formToUpdate(form: TaskForm): UpdateTaskInput {
@@ -68,7 +72,27 @@ export function formToUpdate(form: TaskForm): UpdateTaskInput {
     currency: form.currency,
     deadline: form.deadline ? new Date(form.deadline).toISOString() : null,
     area_id: form.areaId || null,
+    ...repeatInput(form.repeat),
   };
+}
+
+/** The save's `repeat`: a rule, `null` for Never (''), and nothing at all for a value that
+ * isn't a rule, so it never clears one by mistake. */
+export function repeatInput(value: string | undefined): Pick<UpdateTaskInput, 'repeat'> {
+  if (value === '') return { repeat: null };
+  const rule = decodeRule(value);
+  return rule ? { repeat: rule } : {};
+}
+
+/** `input` without the repeat rule when the form didn't change it: the host moves a rule's
+ * day on by itself, so a save that resent the day it was read with would set it back. A form
+ * without the field (a draft kept before rules existed) didn't change it either. */
+export function keepHostRule(input: UpdateTaskInput, base: TaskForm, form: TaskForm): UpdateTaskInput {
+  const changed = form.repeat !== undefined && form.repeat !== base.repeat;
+  if (changed || !('repeat' in input)) return input;
+  const rest = { ...input };
+  delete rest.repeat;
+  return rest;
 }
 
 // ----- Saved copies --------------------------------------------------------
@@ -163,5 +187,8 @@ export function applyForm(task: Task, form: TaskForm): Task {
     currency: u.currency,
     deadline: u.deadline ?? undefined,
     area_id: u.area_id ?? undefined,
+    repeat_every: u.repeat ? u.repeat.every : null,
+    repeat_unit: u.repeat ? u.repeat.unit : null,
+    repeat_next: u.repeat ? u.repeat.next : null,
   };
 }

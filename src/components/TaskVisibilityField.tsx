@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { getTaskAudience, setTaskVisibility } from '../lib/api';
 import { useProjectRole } from '../lib/projectRole';
 import type { Area, TaskAudience, TaskVisibility, User } from '../types';
 import { audienceUsers, namesOf } from './TaskVisibilityBadge';
+import { useHostApi, useHostWorkspace } from '../lib/hostApi';
 
 /**
  * Who can see a task (task visibility, ADR 0002). Admins pick: its area's say (everyone,
@@ -21,6 +21,8 @@ export default function TaskVisibilityField({
   /** The task's saved area: who "follows its area" admits depends on it. */
   savedAreaId?: number;
 }) {
+  const { getTaskAudience, setTaskVisibility } = useHostApi();
+  const ws = useHostWorkspace();
   const { canManage, members } = useProjectRole(projectId);
   const [audience, setAudience] = useState<TaskAudience | null>(null);
   const [users, setUsers] = useState<User[]>([]);
@@ -32,7 +34,7 @@ export default function TaskVisibilityField({
     getTaskAudience(taskId)
       .then((a) => !cancelled && setAudience(a))
       .catch(() => !cancelled && setAudience(null));
-    audienceUsers().then((u) => !cancelled && setUsers(u));
+    audienceUsers(ws).then((u) => !cancelled && setUsers(u));
     return () => {
       cancelled = true;
     };

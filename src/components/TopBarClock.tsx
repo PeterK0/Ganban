@@ -32,6 +32,7 @@ export default function TopBarClock({
     <div className="relative shrink-0">
       <button
         onClick={onToggle}
+        data-leap-quiet
         className={buttonClassName}
         aria-expanded={open}
         aria-haspopup="dialog"

@@ -4,6 +4,7 @@
 // but not its files, its done mark or its imported-calendar origin. A series'
 // skipped days go with it only when it stays on its own day.
 import { createEvent, getEventProjects, getEventTasks, linkEventToProject, linkEventToTask } from './api';
+import { hostNow } from './daemon';
 import type { CreateEventInput, Event } from '../types';
 
 /** The events Cmd/Ctrl+C took, kept for the session and shared by every calendar
@@ -52,17 +53,18 @@ export async function copyEvent(
     exdates: src.rrule && (!opts.day || opts.day === localDay(new Date(src.event_date))) ? src.exdates || null : null,
     ...opts.as,
   };
+  const on = hostNow(); // the copy and its links go to the host the links were read from
   const [projects, tasks] = await Promise.all([
     getEventProjects(src.id).catch(() => []),
     getEventTasks(src.id).catch(() => []),
   ]);
-  const event = await createEvent(input);
+  const event = await on(() => createEvent(input));
   const projectIds = new Set(projects.map((p) => p.id));
   if (opts.projectId != null) projectIds.add(opts.projectId);
-  const links = await Promise.allSettled([
+  const links = await on(() => Promise.allSettled([
     ...[...projectIds].map((id) => linkEventToProject(event.id, id)),
     ...tasks.map((t) => linkEventToTask(event.id, t.id)),
-  ]);
+  ]));
   return { event, linkErrors: links.filter((r) => r.status === 'rejected').length };
 }
 

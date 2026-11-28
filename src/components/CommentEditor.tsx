@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Comment, User } from '../types';
-import { attachPastedImage, getTaskAudience } from '../lib/api';
 import { parseProfile } from '../lib/profile';
 import Avatar from './Avatar';
 import EmojiPicker from './EmojiPicker';
 import GifPicker from './GifPicker';
 import MarkdownField, { TOUCH } from './MarkdownField';
+import { useHostApi } from '../lib/hostApi';
 
 interface CommentEditorProps {
   comment?: Comment;
@@ -49,6 +49,7 @@ export default function CommentEditor({
   onChange,
   checkAudience = true,
 }: CommentEditorProps) {
+  const { getTaskAudience, attachPastedImage } = useHostApi();
   const [ownContent, setOwnContent] = useState(comment?.content || '');
   const content = value ?? ownContent;
   // The latest text, for updates that land after an await (a pasted image).
@@ -129,7 +130,8 @@ export default function CommentEditor({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-2.5">
+    // data-kb-submit: Cmd/Ctrl+Enter in it posts the comment (components/keyboard).
+    <form onSubmit={handleSubmit} className="space-y-2.5" data-kb-submit>
       <div className="relative">
         <MarkdownField
           value={content}

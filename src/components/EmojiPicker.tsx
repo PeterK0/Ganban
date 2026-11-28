@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { confirmDialog } from '../lib/confirm';
-import { EMOJI_PALETTE, refreshEmojiMap } from '../lib/emoji';
-import { hasDaemon, createCustomEmoji, deleteCustomEmoji } from '../lib/daemon';
+import { EMOJI_PALETTE } from '../lib/emoji';
 import { imageToEmojiDataUrl } from '../lib/profile';
 import { Modal } from './gilt';
+import { useHostApi } from '../lib/hostApi';
 
 type EmojiItem = { id?: number; name: string; image: string };
 
@@ -12,6 +12,7 @@ type EmojiItem = { id?: number; name: string; image: string };
  * shortcode. The inline "Add" creates a TEAM emoji (shared, renders for everyone);
  * personal emojis are managed in Profile settings. Needs a daemon for custom sets. */
 export default function EmojiPicker({ onPick, onClose }: { onPick: (token: string) => void; onClose: () => void }) {
+  const { hasDaemon, refreshEmojiMap, createCustomEmoji, deleteCustomEmoji } = useHostApi();
   const [team, setTeam] = useState<EmojiItem[]>([]);
   const [mine, setMine] = useState<EmojiItem[]>([]);
   const [adding, setAdding] = useState(false);

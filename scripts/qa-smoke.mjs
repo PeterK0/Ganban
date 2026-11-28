@@ -514,6 +514,335 @@ const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0
 
 // ---------------------------------------------------------------- the paths
 
+/** A fictional 12-page book with an outline: a cover, chapter 1 with a section and a one-page form, chapter 2, an
+ * appendix. */
+async function smokeBook() {
+  const { PDFDocument, StandardFonts, PDFName, PDFHexString, PDFNumber, PDFNull } = await import('pdf-lib');
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  for (let p = 1; p <= 12; p++) doc.addPage([400, 560]).drawText(`Page ${p}`, { x: 40, y: 500, size: 18, font });
+  const rows = [['Cover', 1, 0], ['1 Moorings', 2, 0], ['1.1 Lines', 3, 1], ['Form 7', 5, 1], ['2 Pilotage', 7, 0], ['Appendix A', 11, 0]];
+  const { context: c } = doc;
+  const root = c.nextRef();
+  const refs = rows.map(() => c.nextRef());
+  const kids = (parent) => rows.map((r, i) => i).filter((i) => (parent < 0 ? rows[i][2] === 0 : rows[i][2] === 1 && rows.slice(0, i).map((x) => x[2]).lastIndexOf(0) === parent));
+  const link = (ids, parentRef) => ids.forEach((i, k) => {
+    const [title, page] = rows[i];
+    const d = c.obj({ Title: PDFHexString.fromText(title), Parent: parentRef, Dest: c.obj([doc.getPage(page - 1).ref, PDFName.of('XYZ'), PDFNull, PDFNull, PDFNull]) });
+    if (k > 0) d.set(PDFName.of('Prev'), refs[ids[k - 1]]);
+    if (k < ids.length - 1) d.set(PDFName.of('Next'), refs[ids[k + 1]]);
+    const sub = kids(i);
+    if (sub.length) {
+      d.set(PDFName.of('First'), refs[sub[0]]);
+      d.set(PDFName.of('Last'), refs[sub[sub.length - 1]]);
+      d.set(PDFName.of('Count'), PDFNumber.of(sub.length));
+      link(sub, refs[i]);
+    }
+    c.assign(refs[i], d);
+  });
+  const top = kids(-1);
+  link(top, root);
+  c.assign(root, c.obj({ Type: PDFName.of('Outlines'), First: refs[top[0]], Last: refs[top[top.length - 1]], Count: PDFNumber.of(rows.length) }));
+  doc.catalog.set(PDFName.of('Outlines'), root);
+  return doc.save();
+}
+
+/** PDF Studio: a book uploaded to a project is found with the search box, opens with its sections, kinds and page
+ * ranges, and the section list marks the section being read as the document scrolls. */
+async function pdfStudio(ctx) {
+  const { page } = ctx;
+  const name = `Smoke book ${ctx.stamp}.pdf`;
+  const file = path.join(ctx.tmp, name);
+  writeFileSync(file, await smokeBook());
+  await openHome(ctx);
+  await click(page, 'button', 'Projects');
+  await click(page, 'button', 'Autumn Reading', { exact: false });
+  // The PDF Studio tab, switched on from the project's ＋ if it isn't yet.
+  if (!(await byRole(page, 'button', 'PDF Studio', { ms: 1500 }).catch(() => null))) {
+    await page.click('[title="Add or remove tabs for this project"]');
+    const box = await until(
+      () => page.evaluateHandle(() => [...document.querySelectorAll('label')].find((l) => l.innerText.includes('PDF Studio'))?.querySelector('input') ?? null).then((h) => h.asElement()),
+      'the tab menu has no PDF Studio',
+    );
+    await box.click();
+    await byRole(page, 'button', 'PDF Studio');
+    await page.keyboard.press('Escape');
+  }
+  await click(page, 'button', 'Files');
+  const input = await until(() => page.$('input[type="file"]:not([webkitdirectory])'), 'the Files tab has no upload input');
+  await input.uploadFile(file);
+  await waitForText(page, name, 15000);
+  await click(page, 'button', 'PDF Studio');
+  // Search: every word, any order, any case.
+  const search = await byRole(page, 'textbox', 'Search PDFs by name');
+  await search.type(`BOOK ${ctx.stamp} smoke`);
+  await until(
+    () => page.evaluate((name) => {
+      const rows = [...document.querySelectorAll('button')].filter((b) => b.innerText.includes('.pdf'));
+      return rows.length === 1 && rows[0].innerText.includes(name);
+    }, name),
+    'the search did not narrow the list to the uploaded book',
+  );
+  await waitForText(page, '1 of ');
+  await search.press('Escape');
+  await until(async () => (await search.evaluate((e) => e.value)) === '', 'Esc did not clear the search');
+  await click(page, 'button', name, { exact: false });
+  // Its sections, with their kinds and ranges.
+  await byRole(page, 'switch', 'Follow');
+  const list = async () => page.evaluate(() => [...document.querySelectorAll('[style*="padding-left"]')].map((e) => e.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean));
+  await until(async () => (await list()).length >= 6, async () => `the contents list shows ${JSON.stringify(await list())}`, 15000);
+  const rows = await list();
+  for (const want of ['Cover Front 1', '1 Moorings Ch. 1 2–6', '2 Pilotage Ch. 2 7–10', 'Appendix A Annex A 11–12']) {
+    expect(rows.some((r) => r.endsWith(want)), `no "${want}" in the contents list: ${JSON.stringify(rows)}`);
+  }
+  // Scrolling the document marks the section being read.
+  // (The viewer ignores scroll events for a moment after it opens, while it settles on page 1.)
+  await sleep(600);
+  const current = () => page.evaluate(() => document.querySelector('[aria-current="location"]')?.innerText.replace(/\s+/g, ' ').trim() ?? '');
+  await page.evaluate(() => document.querySelector('[data-page="8"]').scrollIntoView());
+  await until(async () => (await current()).includes('2 Pilotage'), async () => `at page 8 the current section is "${await current()}"`);
+  await page.evaluate(() => document.querySelector('[data-page="3"]').scrollIntoView());
+  await until(async () => (await current()).includes('1.1 Lines'), async () => `at page 3 the current section is "${await current()}"`);
+}
+
+/** A repeating task: a Done task given a rule whose day is today comes back as To Do at once, and marked Done
+ * again it waits with its day ("↻ back 2 Dec"). The host's day and this browser's are the same machine's. */
+async function repeatPath(ctx) {
+  const { page } = ctx;
+  await openProjectTasks(ctx, 'Harbour Gallery');
+  const title = await newTask(ctx, `Shopping ${ctx.stamp}`);
+  await choose(await byLabel(page, 'Status'), 'Done');
+  await choose(await byLabel(page, 'Repeat'), 'week');
+  const today = new Date();
+  await setNativeValue(await byLabel(page, 'Next'), ymd(today));
+  await click(page, 'button', 'Save changes');
+  await until(
+    async () => {
+      const t = await rowText(page, title);
+      return t.includes('To Do') && t.includes('↻') && !t.includes('back');
+    },
+    async () => `a Done task whose day is today did not come back as To Do: "${await rowText(page, title)}"`,
+    10000,
+  );
+  // Done again: it waits for next week's day, and says so.
+  await until(async () => (await (await byLabel(page, 'Status')).evaluate((e) => e.value)) === 'To Do', 'the editor did not show it back');
+  await choose(await byLabel(page, 'Status'), 'Done');
+  await click(page, 'button', 'Save changes');
+  const next = new Date(today);
+  next.setDate(next.getDate() + 7);
+  const day = `${next.getDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][next.getMonth()]}`;
+  await until(
+    async () => (await rowText(page, title)).includes(`back ${day}`),
+    async () => `the Done repeating task does not wait with its day (back ${day}): "${await rowText(page, title)}"`,
+    10000,
+  );
+  expect((await visibleText(page)).includes('Done for now: it comes back as To Do on'), 'the editor does not say when it comes back');
+}
+
+/** The search (⌘K): a word deep in a long description, a word in a comment and a gappy name query each land in
+ * their group; ↓ and Enter open a comment hit with that comment in view. The data goes in through the host. */
+/**
+ * Leap (components/keyboard): with the switch on, the leader and a task row's label open the task; the leader's letter
+ * typed in a field is typed, not acted on; Esc leaves the field and the text stays; J opens the next task and s d marks
+ * it Done; with the switch off the leader does nothing.
+ */
+async function leapPath(ctx) {
+  const { page } = ctx;
+  const setOn = (on) => page.evaluate((on) => localStorage.setItem('ganban.keyboard', JSON.stringify({ v: 1, on, keys: {} })), on);
+  await openHome(ctx);
+  await setOn(true);
+  await openProjectTasks(ctx, 'Studio Accounts');
+  const title = `Leap task ${ctx.stamp}`;
+  await click(page, 'button', 'New task');
+  const input = await byRole(page, 'textbox', 'Task title…');
+  await input.type(title);
+  await input.press('Enter');
+  await taskRow(page, title);
+  await page.evaluate(() => document.activeElement?.blur());
+  const labels = () =>
+    page.evaluate(() => Array.from(document.querySelectorAll('[data-leap-layer] .g-leap')).map((e) => e.getAttribute('data-label')));
+  // The leader labels the row (f f when a task is open beside the list: f alone labels only the pane); typing its
+  // label opens the task.
+  await page.keyboard.press('f');
+  await sleep(100);
+  if (await page.evaluate(() => !!window.__ganbanLeap && document.querySelector('[data-leap-layer]')?.textContent.includes('again for the whole window'))) {
+    await page.keyboard.press('f');
+  }
+  const label = await until(
+    () =>
+      page.evaluate((title) => {
+        const layer = document.querySelector('[data-leap-layer]');
+        if (!layer) return null;
+        const row = Array.from(document.querySelectorAll('[data-leap]')).find((r) => r.getAttribute('data-leap') === title);
+        if (!row) return null;
+        const r = row.getBoundingClientRect();
+        // The label sits by the row's left edge, at its first line (or just above it).
+        let best = null;
+        for (const chip of layer.querySelectorAll('.g-leap')) {
+          const c = chip.getBoundingClientRect();
+          if (c.top >= r.top - 24 && c.top <= r.top + 40 && Math.abs(c.left - r.left) < 30) best = chip.getAttribute('data-label');
+        }
+        return best;
+      }, title),
+    'the leader showed no label on the new task',
+  );
+  expect((await labels()).length > 5, 'the leader labelled almost nothing');
+  await page.keyboard.press(label[0]);
+  await page.keyboard.press(label[1]);
+  await until(async () => (await (await byLabel(page, 'Title')).evaluate((e) => e.value)) === title, `leap "${label}" did not open the task`);
+  expect((await labels()).length === 0, 'the labels stayed after the pick');
+  // With the task open beside the list, f labels only the pane; f f the whole window.
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('f');
+  const inPane = () =>
+    page.evaluate(() => {
+      const pane = Array.from(document.querySelectorAll('[data-side-pane]')).find((p) => p.getBoundingClientRect().width > 0);
+      const r = pane.getBoundingClientRect();
+      const chips = Array.from(document.querySelectorAll('[data-leap-layer] .g-leap')).map((c) => c.getBoundingClientRect());
+      return { all: chips.length, inside: chips.filter((c) => c.left >= r.left - 30 && c.right <= r.right + 30).length };
+    });
+  const here = await until(async () => ((await inPane()).all ? inPane() : null), 'f showed no labels with a task open');
+  expect(here.all === here.inside, `with a task open, f labelled ${here.all - here.inside} things outside it`);
+  await page.keyboard.press('f');
+  const everywhere = await until(async () => ((await inPane()).all > here.all ? inPane() : null), 'f f did not widen the labels');
+  expect(everywhere.inside < everywhere.all, 'f f labelled nothing outside the pane');
+  await page.keyboard.press('Escape');
+  expect((await labels()).length === 0, 'Esc did not put the labels away');
+  // In a field the leader's letter is typed.
+  const field = await byLabel(page, 'Title');
+  await field.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' f');
+  expect((await labels()).length === 0, 'the leader acted while typing in a field');
+  expect((await field.evaluate((e) => e.value)) === `${title} f`, 'the leader letter was not typed into the field');
+  // Esc leaves the field and does nothing else: the text stays, the task stays open.
+  await page.keyboard.press('Escape');
+  expect(await field.evaluate((e) => document.activeElement !== e), 'Esc did not leave the field');
+  expect((await field.evaluate((e) => e.value)) === `${title} f`, 'Esc changed the text');
+  expect(await field.evaluate((e) => e.isConnected), 'Esc closed the task');
+  await page.keyboard.press('Backspace');
+  // J opens the next task of the list (K the one before), as a click on its row would; s d marks it Done.
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => document.activeElement?.blur());
+  const openItem = () =>
+    page.evaluate(() => Array.from(document.querySelectorAll('[data-side-pane]')).find((p) => p.getBoundingClientRect().width > 0)?.getAttribute('data-open-item'));
+  const rows = () =>
+    page.evaluate(() =>
+      Array.from(document.querySelectorAll('[data-item^="task:"]'))
+        .filter((e) => !e.closest('[data-side-pane]'))
+        .map((e) => ({ item: e.getAttribute('data-item'), group: e.parentElement?.parentElement?.querySelector('button')?.innerText.trim().split('\n')[0] ?? '' })),
+    );
+  const before = await rows();
+  const opened = await openItem();
+  const at = before.findIndex((r) => r.item === opened);
+  expect(at >= 0, 'the open task has no marked row in the list');
+  const down = at + 1 < before.length && !/done/i.test(before[at + 1].group);
+  const want = before[at + (down ? 1 : -1)];
+  expect(!!want, 'the list has no other task to step to');
+  await page.keyboard.press(down ? 'J' : 'K');
+  await until(async () => (await openItem()) === want.item, async () => `${down ? 'J' : 'K'} opened ${await openItem()}, not ${want.item}`);
+  await until(
+    () => page.evaluate((id) => !!document.querySelector(`[data-side-pane] [data-task-editor="${id}"]`), want.item.split(':')[1]),
+    'the editor did not switch to the next task',
+  );
+  await sleep(200);
+  await page.keyboard.press('s');
+  await page.keyboard.press('d');
+  await until(async () => (await (await byLabel(page, 'Status')).evaluate((e) => e.value)) === 'Done', 's d did not set the Status to Done');
+  // Saved: its row moves to the Done group (or out of view, when that group is closed).
+  await until(
+    async () => {
+      const r = (await rows()).find((x) => x.item === want.item);
+      return !r || r.group !== want.group;
+    },
+    `s d did not save: the row stayed in "${want.group}"`,
+    10000,
+  );
+  // Off: the leader does nothing.
+  await setOn(false);
+  await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', { key: 'ganban.keyboard' })));
+  await page.keyboard.press('f');
+  await sleep(200);
+  expect((await labels()).length === 0, 'with the switch off, the leader still showed labels');
+}
+
+async function searchPath(ctx) {
+  const { page } = ctx;
+  await openHome(ctx);
+  const n = ctx.stamp.replace(/\D/g, '');
+  const invoke = (command, args) =>
+    page.evaluate(
+      async (command, args) => {
+        const r = await fetch('/invoke', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ command, args }) });
+        if (!r.ok) throw new Error(`${command}: ${r.status} ${await r.text()}`);
+        return r.json();
+      },
+      command,
+      args,
+    );
+  const projects = await invoke('get_projects', {});
+  const pid = projects.find((p) => p.name === 'Harbour Gallery').id;
+  const filler = 'We walked the rooms and agreed the order of the work before the opening. '.repeat(12);
+  const deep = `${filler}\n\n![image](data:image/png;base64,${'QUJD'.repeat(400)})\n\nAt the very end: feed the quokka${n} by the door.`;
+  const input = (title, description) => ({ input: { project_id: pid, title, description, status: 'To Do', priority: 'Low' } });
+  const shop = await invoke('create_task', input(`Shopping list ${n}`, deep));
+  await invoke('create_comment', { input: { task_id: shop.id, content: `${filler} The pangolin${n} crate arrived.` } });
+
+  const search = async (q) => {
+    await page.keyboard.down('Meta');
+    await page.keyboard.press('k');
+    await page.keyboard.up('Meta');
+    const box = await byRole(page, 'combobox', 'Search').catch(() => byLabel(page, 'Search'));
+    await box.evaluate((e) => e.select());
+    await box.type(q, { delay: 5 });
+    await until(
+      () => page.evaluate((q) => !document.body.innerText.includes('Searching…') && !!document.querySelector('#search-results'), q),
+      `no results for "${q}"`,
+      15000,
+    );
+    return page.evaluate(() => {
+      const groups = {};
+      for (const s of document.querySelectorAll('#search-results section')) {
+        groups[s.getAttribute('aria-label')] = [...s.querySelectorAll('[role="option"]')].map((o) => o.innerText.replace(/\s+/g, ' '));
+      }
+      return groups;
+    });
+  };
+
+  let g = await search(`quokka${n}`);
+  expect(g.Descriptions?.some((r) => r.includes(`Shopping list ${n}`) && r.includes(`quokka${n}`)), `a word deep in a description: ${JSON.stringify(g)}`);
+  expect(!JSON.stringify(g).includes('QUJD'), 'the snippet shows a pasted image\'s data');
+  g = await search(`shplst ${n}`);
+  expect(g.Tasks?.some((r) => r.includes(`Shopping list ${n}`)), `a gappy name query: ${JSON.stringify(g)}`);
+  g = await search(`pangolin${n}`);
+  expect(g.Comments?.[0]?.includes(`pangolin${n}`), `a word in a comment: ${JSON.stringify(g)}`);
+  expect(!g.Tasks && !g.Descriptions, `groups without a match show: ${Object.keys(g)}`);
+  // Enter on the first row opens the task with that comment in view.
+  await page.keyboard.press('Enter');
+  await until(
+    () => page.evaluate((w) => document.querySelector('.g-flash')?.innerText.includes(w), `pangolin${n}`),
+    'the comment hit did not open its task with the comment in view',
+    10000,
+  );
+  expect(await page.evaluate(() => !document.querySelector('#search-results')), 'the results stayed open after Enter');
+  // The pane sits under the top bar, which stays whole: its top edge is at or below the bar's bottom edge, and
+  // the magnifier still opens the search while the result is open.
+  const edges = await page.evaluate(() => ({
+    pane: document.querySelector('[data-search-pane]')?.getBoundingClientRect().top ?? null,
+    bar: document.querySelector('header')?.getBoundingClientRect().bottom ?? null,
+  }));
+  expect(edges.pane !== null && edges.bar !== null && edges.pane >= edges.bar - 0.5, `the search's pane covers the top bar: ${JSON.stringify(edges)}`);
+  const magnifier = await page.$('header button[aria-label="Search"]');
+  expect(magnifier, 'no magnifier in the top bar');
+  await magnifier.click();
+  await until(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Search'), 'the magnifier did not open the search while a result was open', 5000);
+  expect(await page.evaluate(() => !!document.querySelector('[data-search-pane]')), 'opening the search closed the open result');
+  // Esc leaves the search field (its own Esc), a second Esc closes the pane.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await until(() => page.evaluate(() => !document.querySelector('[data-search-pane]')), 'Esc did not close the search pane', 5000);
+}
+
 const PATHS = {
   /** The app opens and Home shows the seeded projects. */
   async load(ctx) {
@@ -522,6 +851,33 @@ const PATHS = {
     for (const p of ['Harbour Gallery', 'Ganban Desktop', 'Kitchen Renovation', 'Studio Accounts', 'Autumn Reading']) {
       expect(text.includes(p), `Home does not show the project "${p}"`);
     }
+  },
+
+  /** From Home, a new task can't be saved without a project; with one it opens and Home counts it. */
+  async 'home-new-task'(ctx) {
+    const { page } = ctx;
+    await openHome(ctx);
+    const openCount = async () =>
+      Number((await (await byRole(page, 'button', 'Open tasks', { exact: false })).evaluate((b) => b.innerText)).match(/\d+/)?.[0]);
+    await until(async () => Number.isFinite(await openCount()), 'Home never counted its open tasks', 15000);
+    const before = await openCount();
+    await click(page, 'button', 'New task');
+    const dialog = (await page.waitForSelector('[role="dialog"][aria-modal="true"]')).asElement();
+    const title = `Home task ${ctx.stamp}`;
+    await (await byLabel(page, 'Title', { within: dialog })).type(title);
+    const create = await byRole(page, 'button', 'Create task', { within: dialog });
+    expect(await create.evaluate((b) => b.disabled), 'a task without a project can be saved');
+    await waitForText(page, 'Choose a project first');
+    await choose(await byLabel(page, 'Project', { within: dialog }), 'Studio Accounts');
+    expect(!(await create.evaluate((b) => b.disabled)), 'with a project and a title, the task still cannot be saved');
+    await create.click();
+    await until(
+      async () => (await (await byLabel(page, 'Title')).evaluate((e) => e.value)) === title,
+      'the new task did not open in the detail pane',
+    );
+    await until(async () => (await openCount()) === before + 1, async () => `Home's open tasks went from ${before} to ${await openCount()}`);
+    await click(page, 'button', 'Open tasks', { exact: false });
+    await waitForText(page, `${title} Studio Accounts`);
   },
 
   /** A new task in a project appears in its list. */
@@ -590,6 +946,10 @@ const PATHS = {
       async () => `the list row does not show Blocked, High and ${dueLabel}: "${await rowText(page, title)}"`,
     );
   },
+
+  'task-repeat': repeatPath,
+  search: searchPath,
+  leap: leapPath,
 
   /** A comment is added and shows below the description. */
   async comment(ctx) {
@@ -1022,6 +1382,7 @@ const PATHS = {
     const wide = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(wide <= 391, `Finance on a phone is ${wide} px wide (window 390)`);
   },
+  'pdf-studio': pdfStudio,
 };
 
 // ---------------------------------------------------------------- host, browser, lock

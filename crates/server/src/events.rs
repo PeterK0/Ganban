@@ -9,7 +9,8 @@
 //! a subscriber learns is "some task changed somewhere", and subscribing at
 //! all already requires an enrolled device token.
 //!
-//! Known gap (deliberate): background workers that
+//! The repeating-tasks clock (`repeat_clock`) pulses "tasks" when a task comes back.
+//! Known gap (deliberate): other background workers that
 //! write on their own clock (rag poller, routine auto-runs, folder sync,
 //! email sync) don't pulse yet — those changes surface via the existing
 //! focus-refetch / manual ⟳ floor.

@@ -5,7 +5,6 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import 'katex/dist/katex.min.css';
-import { getDaemonFileBlob } from '../lib/daemon';
 
 // KaTeX renders to spans (with class/style) plus MathML; the default sanitize
 // schema strips all of it. Run rehype-katex BEFORE sanitize and widen the schema
@@ -29,6 +28,7 @@ const KATEX_SCHEMA = {
   ],
 };
 import { customEmojiUrl } from '../lib/emoji';
+import { useHostApi } from '../lib/hostApi';
 
 interface MarkdownPreviewProps {
   content: string;
@@ -44,6 +44,7 @@ interface MarkdownPreviewProps {
  * (mobile/web) or read locally (desktop) into an object URL — a plain <img>
  * can't carry the Bearer token. */
 function DaemonImage({ src, alt }: { src?: string; alt?: string }) {
+  const { getDaemonFileBlob } = useHostApi();
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 

@@ -118,6 +118,7 @@ export default function TaskBin() {
                 <div
                   key={task.id}
                   onClick={() => selectTask(task)}
+                  data-leap={task.title}
                   className={`p-4 bg-surface-0 border-2 rounded-lg hover:border-primary transition-all cursor-pointer ${
                     selectedTask?.id === task.id ? 'border-primary shadow-lg' : 'border-surface-2'
                   }`}

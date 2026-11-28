@@ -6,7 +6,7 @@
 //! Stop.
 
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 use ganban_core::{ops, Db};
@@ -82,12 +82,15 @@ fn pid_on_port(port: u16) -> Option<u32> {
     {
         // lsof -t prints just PIDs; restrict to listeners so we never grab a
         // mere client (e.g. our own daemon's outbound connection).
-        let out = Command::new("lsof").args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-t"]).output().ok()?;
+        let out = ganban_core::process::command("lsof")
+            .args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-t"])
+            .output()
+            .ok()?;
         String::from_utf8_lossy(&out.stdout).lines().next().and_then(|l| l.trim().parse().ok())
     }
     #[cfg(windows)]
     {
-        let out = Command::new("netstat").args(["-ano", "-p", "tcp"]).output().ok()?;
+        let out = ganban_core::process::command("netstat").args(["-ano", "-p", "tcp"]).output().ok()?;
         let needle = format!(":{port}");
         for line in String::from_utf8_lossy(&out.stdout).lines() {
             if line.contains(&needle) && line.contains("LISTENING") {
@@ -103,9 +106,9 @@ fn pid_on_port(port: u16) -> Option<u32> {
 /// A process's command line (for the pre-kill safety check). Empty if unknown.
 fn process_command(pid: u32) -> String {
     let out = if cfg!(windows) {
-        Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]).output()
+        ganban_core::process::command("tasklist").args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]).output()
     } else {
-        Command::new("ps").args(["-p", &pid.to_string(), "-o", "command="]).output()
+        ganban_core::process::command("ps").args(["-p", &pid.to_string(), "-o", "command="]).output()
     };
     out.ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
@@ -113,14 +116,14 @@ fn process_command(pid: u32) -> String {
 /// Signal a PID: graceful (SIGTERM / taskkill) or forced (SIGKILL / /F).
 fn signal_pid(pid: u32, force: bool) -> bool {
     let status = if cfg!(windows) {
-        let mut c = Command::new("taskkill");
+        let mut c = ganban_core::process::command("taskkill");
         c.args(["/PID", &pid.to_string()]);
         if force {
             c.arg("/F");
         }
         c.status()
     } else {
-        Command::new("kill").args([if force { "-9" } else { "-15" }, &pid.to_string()]).status()
+        ganban_core::process::command("kill").args([if force { "-9" } else { "-15" }, &pid.to_string()]).status()
     };
     status.map(|s| s.success()).unwrap_or(false)
 }
@@ -146,8 +149,7 @@ fn exe(name: &str) -> String {
     }
 }
 
-/// First existing path among the explicit candidates, then PATH lookup
-/// (`which` everywhere but Windows, where only `where` exists).
+/// First existing path among the explicit candidates, then a PATH lookup.
 fn discover(bin: &str, candidates: &[String]) -> Option<String> {
     for c in candidates {
         let p = expand_home(c);
@@ -159,16 +161,13 @@ fn discover(bin: &str, candidates: &[String]) -> Option<String> {
     if !cfg!(windows) {
         return crate::system_open::find_on_user_path(bin).map(|p| p.to_string_lossy().into_owned());
     }
-    if let Ok(out) = Command::new("where").arg(exe(bin)).output() {
-        if out.status.success() {
-            // `where` can print several matches, one per line — take the first.
-            let p = String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or("").trim().to_string();
-            if !p.is_empty() {
-                return Some(p);
-            }
-        }
-    }
-    None
+    // On Windows, read PATH here rather than start `where`: the status check behind this runs every
+    // few seconds while the engines start up, and every start of a program costs.
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|d| d.join(exe(bin)))
+        .find(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
 }
 
 fn discover_ollama() -> Option<String> {
@@ -313,7 +312,7 @@ async fn spawn(
     args: &[&str],
     envs: &[(&str, &str)],
 ) -> Result<(), String> {
-    let mut cmd = Command::new(path);
+    let mut cmd = ganban_core::process::command(path);
     // Not the AppImage's libraries and paths (system_open.rs).
     crate::system_open::give_user_env(&mut cmd);
     cmd.args(args).stdin(Stdio::null());

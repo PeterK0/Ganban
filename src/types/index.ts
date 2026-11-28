@@ -60,6 +60,21 @@ export interface Task {
   completed_at?: string;
   /** Who may see it; absent on older hosts (= follows its area). */
   visibility?: TaskVisibility;
+  /** The repeat rule (lib/repeat.pure.ts): every `repeat_every` `repeat_unit`, back as To Do
+   * on `repeat_next` (`YYYY-MM-DD`, the host's day). Null or absent when it doesn't repeat. */
+  repeat_every?: number | null;
+  repeat_unit?: RepeatUnit | null;
+  repeat_next?: string | null;
+}
+
+export type RepeatUnit = 'days' | 'weeks' | 'months' | 'years';
+
+/** A repeat rule as the create and update commands take it. */
+export interface RepeatRule {
+  every: number;
+  unit: RepeatUnit;
+  /** The day it next comes back, `YYYY-MM-DD`. */
+  next: string;
 }
 
 export interface TimeEntry {
@@ -176,6 +191,8 @@ export interface CreateTaskInput {
   cost?: number;
   currency?: string;
   deadline?: string;
+  /** Made repeating (lib/repeat.pure.ts). */
+  repeat?: RepeatRule;
 }
 
 export interface UpdateTaskInput {
@@ -190,6 +207,8 @@ export interface UpdateTaskInput {
   area_id?: number | null;
   deadline?: string | null;
   pinned?: boolean;
+  /** The repeat rule; `null` clears it. */
+  repeat?: RepeatRule | null;
 }
 
 export interface CreateAreaInput {

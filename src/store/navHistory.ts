@@ -59,20 +59,29 @@ async function resolve(entry: NavEntry): Promise<NavEntry | null> {
   }
   const t = entry.pane?.target;
   if (!entry.pane || t?.kind !== 'task') return entry;
-  const wsId = t.task.workspaceId ?? wsOfKey(entry.projectKey) ?? getActiveWorkspaceId();
+  const fresh = await freshTask(t.task, t.task.workspaceId ?? wsOfKey(entry.projectKey) ?? getActiveWorkspaceId());
+  if (!fresh) return null;
+  return { ...entry, pane: { ...entry.pane, target: { kind: 'task', task: fresh } } };
+}
+
+/** The task as its host has it now, or null when it's gone, binned or hidden from this user
+ * (ADR 0002 filters get_tasks). A host that can't be reached keeps the copy given: unreachable
+ * isn't gone. The copy keeps `task`'s workspace tag (or its lack of one). */
+export async function freshTask(task: Task, wsId: string): Promise<Task | null> {
   const ws = getWorkspace(wsId);
   if (!ws) return null;
   let tasks: Task[];
   try {
-    tasks = await wsGetTasks(ws, t.task.project_id);
+    tasks = await wsGetTasks(ws, task.project_id);
   } catch {
-    return 'title' in t.task ? entry : null; // a message's stub has nothing to show
+    return 'title' in task ? task : null; // a message's stub has nothing to show
   }
-  const found = tasks.find((x) => x.id === t.task.id);
+  const found = tasks.find((x) => x.id === task.id);
   if (!found) return null;
   const fresh: Task = { ...found };
-  if (t.task.workspaceId === undefined) delete fresh.workspaceId;
-  return { ...entry, pane: { ...entry.pane, target: { kind: 'task', task: fresh } } };
+  if (task.workspaceId === undefined) delete fresh.workspaceId;
+  else fresh.workspaceId = task.workspaceId;
+  return fresh;
 }
 
 export const useNav = create<NavStore>()((set, get) => {

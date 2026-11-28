@@ -358,12 +358,15 @@ export function EventDetailScreen({ event: initial, onChanged }: { event: Event;
   );
 }
 
-function EventForm({
+export function EventForm({
   existing,
+  projectId,
   onClose,
   onSaved,
 }: {
   existing?: Event;
+  /** A new event goes in this project (the phone's home screen asks for it first). */
+  projectId?: number;
   onClose: () => void;
   onSaved: (e: Event) => void;
 }) {
@@ -411,7 +414,7 @@ function EventForm({
             all_day: allDay,
             reminder_minutes: reminderNum,
             notification_enabled: notify,
-          } satisfies CreateEventInput);
+          } satisfies CreateEventInput, projectId);
       onSaved(saved);
     } catch (e) {
       setError(errMsg(e));

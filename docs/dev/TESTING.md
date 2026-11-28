@@ -30,9 +30,15 @@ None needs a running server, a browser or network access.
 | `npm run test:atlasfiles` | Atlas › Files' listing: which files show, and which are marked as stored only on this device. |
 | `npm run test:filelocation` | "Show in folder": when it's offered for a file, and opening the host copy when the file isn't on this machine. |
 | `npm run test:hosterror` | Host error codes: the client matches a refusal by its code (`AI_FILE_TOO_LARGE`), over HTTP and in local mode. |
+| `npm run test:noconsole` | Every program the host or the desktop app starts goes through `ganban_core::process` (no console window on Windows), and every file with OS-specific code is on the Windows check's list. |
 | `npm run test:taskform` | The task editor's form: what counts as an edit, what a save sends, and the saved copies that keep an edit made on close from showing (and being re-saved) as the old text. |
 | `npm run test:taskconflict` | A task save that finds the task changed elsewhere: when it saves again by itself (the edits touch different fields), when it asks, what a resave sends, and the draft kept on the device. |
+| `npm run test:repeat` | Repeating tasks as the screens show them: the default next day (month ends, leap years), the mark on rows and cards ("↻ back 5 Dec"), the editor's sentence, and the rule as one form value. |
+| `npm run test:hostpin` | Which host each request reaches when the active workspace changes under it: a bound command, upload, download and stream reach their workspace; a function that makes several requests (a series' day edit, the checked save, a workflow run, a local write's pulse) keeps its host across its awaits; a window bound to A keeps talking to A after another window makes B active. |
+| `npm run test:hostbound` | Guard: no component of the editor trees (TaskEditor, EventEditor, ProjectDetailPanel and what they mount) imports a call from `lib/api` or `lib/daemon` directly instead of through the bound API (`src/lib/hostApi.ts`), and only `src/lib/daemon.ts` names the transport's storage keys. |
 | `npm run test:inflight` | The editors' in-flight saves: a save still on its way when the page goes is sent again (as keepalive), once, and only until it lands. |
+| `npm run test:keymap` | The keyboard's keymap: a key's name whatever the layout (a Cyrillic F is still `f`), "is this typing?", the default keys (the Tasks group: `J`, `K`, `s` then a letter), rebinding and its clashes, and reading a damaged or older stored value. |
+| `npm run test:leap` | Leap: labels named after their targets (Tasks = TA), unique and the same every time, duplicates and nameless targets; the key state machine (the leader, the first and second letter, cancelling, `g` and `s` sequences and their timeout); where the labels go (a dense toolbar, the window's edges, a tall list, and no two labels meeting nor covering another target over 200 random screens); and labelling and placing 200 targets in under 20 and 50 ms. |
 | `npm run test:timerday` | The timer pill's "today": local midnight, and the running entry counted from it. |
 | `npm run test:agentwork` | The timer's "Agents": every workspace's live agent work merged into one row per task. |
 | `npm run test:finmoney` | Finance money: minor units to display and back in several locales, split checks, debits and credits. |
@@ -42,7 +48,7 @@ None needs a running server, a browser or network access.
 | `npm run test:finreset` | Deleting all finance data: the confirmation's list, the typed word that enables it, and the progress bar. |
 | `npm run test:fininbox` | Finance inbox at scale: what "Select all" covers, the bulk confirm texts with their counts, group date ranges and the suggestion job's progress line. |
 | `npm run test:finpairs` | Finance transfer review: which waiting pairs "all like this" and "all at ≥ N%" take. |
-| `npm run test:pdfsections` | PDF Studio's section kinds (front matter, chapters, back matter) and the chapter numbering in extracted file names. |
+| `npm run test:pdfsections` | PDF Studio's pure parts: section kinds (front matter, chapter, section, excerpt, annex, back matter) and their numbering, page ranges with excerpts and mid-page starts, the section a page belongs to, the structure saved beside the outline, the extracted file names (a structure saved before the new kinds names its files as it did), and the file-list search. |
 | `npm run test:cadence` | An automation's schedule: interval, daily and weekly (`Mon,Thu 09:00`), read and written as the host parses them. |
 | `npm run test:update` | The desktop updater: the version compare, the state machine and its driver (a check never downloads; Later and Skip), and that nothing else calls the download. |
 | `npm run test:patchnotes` | Patch notes: the parser on the real `CHANGELOG.md` and on odd input, which entries are new, a release's and a host build's notes, and `scripts/patch-notes.mjs`. |
@@ -60,6 +66,10 @@ None needs a running server, a browser or network access.
 `npm run test:all` runs every `test:*` suite in turn, as CI does, and reports each one. It skips `test:ops` (a Mac's
 host scripts; CI's macos job runs it). A new `scripts/test-<name>.mjs` needs a `test:<name>` script: `test:all` and CI
 pick it up, and `test:all` fails if it's missing.
+
+Two workflows compile what a Mac can't: `linux-shell.yml` checks the desktop shell on Linux when `src-tauri/`
+changes, and `windows-check.yml` checks the server and the shell on Windows when a file on its path list changes (or
+on request from the Actions tab).
 
 The suites test the `*.pure.ts` modules and other code with no React or browser dependencies. To make new logic
 testable, put it in such a module and add a `scripts/test-<name>.mjs` modelled on `scripts/test-nav.mjs`.
@@ -138,9 +148,13 @@ The paths, at 1440×900 unless said, on the QA seed:
 | Path | What it checks |
 |---|---|
 | `load` | The app opens and Home shows the seeded projects. |
+| `home-new-task` | From Home, New task can't be saved without a project; with one the task opens and Home's open tasks count it. |
 | `task-create` | A new task appears in its project's list. |
 | `task-autosave` | A title and description edit survives switching to another task and a reload. |
 | `task-fields` | Status, priority and deadline set in the detail pane show on the task's row in the list. |
+| `task-repeat` | A Done task given a repeat rule whose day is today comes back as To Do; marked Done again, its row waits with its day ("↻ back 2 Dec"). |
+| `search` | ⌘K search: a word deep in a long description (with a pasted image), a word in a comment and a gappy name query ("shplst") each land in their group; Enter on a comment hit opens its task with the comment in view. |
+| `leap` | With Settings › Keyboard on, the leader (`f`) and a task row's label open the task; `f` typed in a field is typed; Esc leaves the field and the text stays; `J` opens the next task of the list and `s d` marks it Done (saved: its row leaves its group); with the switch off `f` does nothing. |
 | `comment` | A comment is added and shows below the description. |
 | `file-link` | A file uploaded to a task: `/file` lists it, and picking it puts a link at the caret. |
 | `paste-image` | A PNG pasted with the caret mid-text: the image's markdown lands at the caret. |
@@ -151,6 +165,7 @@ The paths, at 1440×900 unless said, on the QA seed:
 | `patch-notes` | Settings › Updates › Patch notes marks this version and opens up to every version; the update offer (focus on Later), its downloaded step (focus on Later) and "What's new" previews open their notes and close (§ Previews of the update screens). |
 | `narrow` | At 800×900 no two items of the top bar overlap. |
 | `phone` | At 390×844 as a phone: Home loads, a task opens, Finance opens. |
+| `pdf-studio` | PDF Studio switched on in a project; a fictional book uploaded in Files is found by the search box (any word order and case, "1 of n", Esc clears); it opens with its sections, kinds (Front, Ch. 1, Annex A) and page ranges; scrolling the document marks the section being read. |
 
 How it runs:
 

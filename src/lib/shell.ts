@@ -113,13 +113,14 @@ export async function revealLocalPath(path: string): Promise<RevealResult> {
  * desktop resolves where it is on this machine, the saved path or, on the
  * host, the blob store. */
 export async function revealFile(f: Locatable & { id: number }): Promise<RevealResult> {
+  const onHost = servingFromThisMachine(); // the file's host, taken before the await
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<RevealResult>('reveal_file', {
     kind: f.kind,
     id: f.id,
     shared: f.shared,
     path: f.localPath ?? null,
-    onHost: servingFromThisMachine(),
+    onHost,
   });
 }
 

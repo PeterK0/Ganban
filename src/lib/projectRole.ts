@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getProjectMemberOverview } from './api';
-import { getMe, isDesktopOnline, isMobilePlatform, isTauri } from './daemon';
+import { hostApi, useHostWorkspace } from './hostApi';
 import type { ProjectMemberOverview } from '../types';
 
 /**
@@ -9,8 +8,11 @@ import type { ProjectMemberOverview } from '../types';
  * (loopback = owner), so it always may. For a remote project (K2: the active transport
  * points at its host), "me" is the host's own user id from /me, not the local
  * currentUserId (a different number space). The host's owner may manage every project.
+ * The host is `ws`'s, else the surrounding HostScope's, else the active workspace's.
  */
-export function useProjectRole(projectId: number | null | undefined) {
+export function useProjectRole(projectId: number | null | undefined, ws?: string | null) {
+  const scope = useHostWorkspace();
+  const { getMe, getProjectMemberOverview, isDesktopOnline, isMobilePlatform, isTauri } = hostApi(ws === undefined ? scope : ws);
   const isLocalHost = isTauri() && !isMobilePlatform() && !isDesktopOnline();
   const [hostMeId, setHostMeId] = useState<number | null>(null);
   const [hostIsOwner, setHostIsOwner] = useState(false);
@@ -40,7 +42,7 @@ export function useProjectRole(projectId: number | null | undefined) {
     return () => {
       cancelled = true;
     };
-  }, [projectId, isLocalHost]);
+  }, [projectId, isLocalHost, getMe]);
 
   useEffect(() => {
     if (projectId == null) return;
@@ -51,7 +53,7 @@ export function useProjectRole(projectId: number | null | undefined) {
     return () => {
       cancelled = true;
     };
-  }, [projectId, nonce]);
+  }, [projectId, nonce, getProjectMemberOverview]);
 
   const myId = isLocalHost ? Number(localStorage.getItem('currentUserId')) || null : hostMeId;
   const myRole = members.find((m) => m.user_id === myId)?.role;

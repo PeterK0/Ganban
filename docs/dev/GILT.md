@@ -77,6 +77,10 @@ another component class competes):
 | `g-paper` | white paper in every theme (PDF pages) |
 | `g-hit` | grows a small pill's hit area to 32px without changing its look |
 | `g-read` | caps running text at 72ch |
+| `g-match` | the letters a search matched (`<Marked>`, `components/search/`) |
+| `g-kbd` | a key, as the list of shortcuts shows it: gold on the dark chip |
+| `g-leap-layer`, `g-leap` (+ `g-leap-off`, `g-leap-typed`) | leap's dimmed layer and its two-letter labels (`components/keyboard/`) |
+| `g-flash` | outlines a row the app just brought into view (the comment a search hit opened) |
 | `g-gem` | a diamond marker; colour from `--pc` |
 | `g-tile` | a project's initial in a tinted square |
 | `g-glint` | the hover sheen (off under `prefers-reduced-motion`) |

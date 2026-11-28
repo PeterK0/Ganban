@@ -358,7 +358,7 @@ fn now() -> chrono::DateTime<chrono::Utc> {
 /// reboot the pid may belong to some other process, which must not hold the status at "running".
 fn pid_alive(pid: i64) -> bool {
     pid > 0
-        && std::process::Command::new("/bin/ps")
+        && ganban_core::process::command("/bin/ps")
             .args(["-o", "command=", "-p", &pid.to_string()])
             .stderr(std::process::Stdio::null())
             .output()
@@ -536,8 +536,11 @@ fn write_status(paths: &UpdatePaths, status: &Value) -> std::io::Result<()> {
 }
 
 async fn run(program: &Path, args: &[&str]) -> Result<std::process::Output, AppError> {
-    let child =
-        tokio::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).kill_on_drop(true).output();
+    let child = ganban_core::process::async_command(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
     match tokio::time::timeout(Duration::from_secs(20), child).await {
         Ok(out) => out.map_err(|e| AppError::InvalidInput(format!("{}: {e}", program.display()))),
         Err(_) => Err(AppError::InvalidInput(format!("{} timed out", program.display()))),
@@ -603,7 +606,7 @@ async fn git(repo: &Path, args: &[&str], secs: u64) -> Result<String, String> {
 /// `git`, and with `batch_ssh` ssh never prompts for a passphrase either (`BatchMode`), unless
 /// the owner set his own ssh command (`GIT_SSH_COMMAND`, `GIT_SSH`, `core.sshCommand`).
 async fn git_with(repo: &Path, args: &[&str], secs: u64, batch_ssh: bool) -> Result<String, String> {
-    let mut cmd = tokio::process::Command::new("git");
+    let mut cmd = ganban_core::process::async_command("git");
     cmd.arg("-C").arg(repo).args(args);
     // Never ask anyone: no terminal prompt, no askpass helper (a password asked for fails at once).
     cmd.env("GIT_TERMINAL_PROMPT", "0")
@@ -790,7 +793,7 @@ mod tests {
     }
 
     fn sh_git(dir: &Path, args: &[&str]) {
-        let ok = std::process::Command::new("git")
+        let ok = ganban_core::process::command("git")
             .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", "-C"])
             .arg(dir)
             .args(args)
@@ -906,7 +909,7 @@ mod tests {
         let again = crate::commands::run(&as_(owner), "start_host_update", json!({})).await.unwrap_err();
         assert!(again.is_invalid_input() && again.to_string().contains("already running"), "{again}");
         let mut other =
-            std::process::Command::new("/bin/bash").args(["-c", "sleep 30; true", "update.sh"]).spawn().unwrap();
+            ganban_core::process::command("/bin/bash").args(["-c", "sleep 30; true", "update.sh"]).spawn().unwrap();
         let mut s = read_status(&f.paths);
         s["pid"] = json!(other.id());
         s["step"] = json!("checks: tsc");

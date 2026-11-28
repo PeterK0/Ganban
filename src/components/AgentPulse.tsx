@@ -54,7 +54,7 @@ export default function AgentPulse({ onOpenBridge, compact = false }: { onOpenBr
   // Shared pollers (lib/hostPoll): one request stream however many views
   // show the same state; idle = slow, a live run = fast, hidden = paused.
   const runs = useActiveRuns(20_000);
-  const stats = useHostStats(15_000);
+  const stats = useHostStats(15_000, open);
   const activeIds = useMemo(() => new Set(Object.keys(runs).map(Number)), [runs]);
 
   useEffect(() => {
@@ -167,6 +167,7 @@ export default function AgentPulse({ onOpenBridge, compact = false }: { onOpenBr
       {stats && (
         <button
           onClick={() => setOpen((v) => !v)}
+          data-leap-quiet
           title={`Host ${hostWord}: CPU ${Math.round(stats.now.cpu_pct)}%${gpu != null ? ` · GPU ${Math.round(gpu)}%` : ''} · RAM ${Math.round(memPct)}%`}
           aria-expanded={open}
           className={`flex items-center gap-1.5 min-h-[38px] px-2 rounded text-xs text-subtext-0 tabular-nums hover:bg-surface-0 hover:text-text transition-colors whitespace-nowrap ${open ? 'bg-surface-0 text-text' : ''}`}

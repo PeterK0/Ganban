@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { Area, Task, TaskPriority, TaskStatus, UpdateTaskInput } from "../../types";
 import { attachPastedImage, createTask, updateTask } from "../../lib/api";
-import { formFromTask, type TaskForm as Form } from "../../lib/taskForm";
+import { formFromTask, repeatInput, type TaskForm as Form } from "../../lib/taskForm";
+import { decodeRule, encodeRule, ruleOf } from "../../lib/repeat.pure";
+import RepeatField from "../../components/RepeatField";
 import { FIELD_LABELS, saveFormChecked, takeFields, TaskConflict, type FormField } from "../../lib/taskConflict";
 import {
   Button,
@@ -18,12 +20,15 @@ import {
 
 export default function TaskForm({
   projectId,
+  projectName,
   areas,
   existing,
   onClose,
   onSaved,
 }: {
   projectId: number;
+  /** Named in the title when the form was reached from outside the project (the home screen's +). */
+  projectName?: string;
   areas: Area[];
   existing?: Task;
   onClose: () => void;
@@ -38,6 +43,7 @@ export default function TaskForm({
   const [cost, setCost] = useState(existing?.cost != null ? String(existing.cost) : "");
   const [currency, setCurrency] = useState(existing?.currency ?? "");
   const [deadline, setDeadline] = useState(existing?.deadline ? existing.deadline.slice(0, 10) : "");
+  const [repeat, setRepeat] = useState(existing ? encodeRule(ruleOf(existing)) : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The version the edit is based on: `existing`, or the newer one a conflict brought.
@@ -50,7 +56,7 @@ export default function TaskForm({
   }, [conflict]);
 
   const form = (): Form => ({
-    title, description, status, priority, prefix, cost, currency, deadline, areaId: areaId || undefined,
+    title, description, status, priority, prefix, cost, currency, deadline, areaId: areaId || undefined, repeat,
   });
   const setForm = (f: Form) => {
     setTitle(f.title);
@@ -62,6 +68,7 @@ export default function TaskForm({
     setCurrency(f.currency);
     setDeadline(f.deadline);
     setAreaId(f.areaId ?? 0);
+    setRepeat(f.repeat);
   };
   const toUpdate = (f: Form): UpdateTaskInput => {
     const costNum = f.cost.trim() && !Number.isNaN(Number(f.cost)) ? Number(f.cost) : undefined;
@@ -76,6 +83,7 @@ export default function TaskForm({
       cost: f.cost.trim() ? costNum : null,
       currency: f.currency,
       deadline: f.deadline ? new Date(f.deadline + "T00:00:00Z").toISOString() : null,
+      ...repeatInput(f.repeat),
     };
   };
 
@@ -101,6 +109,7 @@ export default function TaskForm({
             cost: costNum,
             currency: currency || undefined,
             deadline: deadlineIso,
+            repeat: decodeRule(repeat) ?? undefined,
           });
       onSaved(saved);
     } catch (e) {
@@ -147,6 +156,11 @@ export default function TaskForm({
         </Button>
       }
     >
+      {!existing && projectName && (
+        <p className="text-sm text-subtext-0">
+          In <span className="text-text">{projectName}</span>
+        </p>
+      )}
       {conflict && (
         <div role="alert" className="flex flex-col gap-2" ref={noticeRef}>
           <p className="text-sm text-warning">
@@ -201,6 +215,7 @@ export default function TaskForm({
       <Field label="Deadline">
         <TextInput value={deadline} onChange={setDeadline} type="date" />
       </Field>
+      <RepeatField value={repeat} status={status} onChange={setRepeat} fieldClass="g-field gm-field" />
       {error && <p className="text-sm text-error">{error}</p>}
     </Sheet>
   );

@@ -72,10 +72,18 @@ ok(bodyParsed.length === 1 && P.allEntryIds(bodyParsed).join() === P.allEntryIds
 
 // ----- a host build's notes
 const host = P.hostBuildNotes(md);
-ok(host.startsWith('## [Unreleased]') && host.includes('\n## [1.0.11] - 2026-11-06') && !host.includes('## [1.0.10]'), 'a host build: Unreleased and the last release', host.split('\n').filter((l) => l.startsWith('## ')).join(' | '));
+// The real CHANGELOG.md moves with every release, so read what it says instead of naming a version here.
+const released = [...md.matchAll(/^## \[(\d+\.\d+\.\d+)\] - \S+/gm)].map((m) => ({ version: m[1], heading: m[0] }));
+const [lastRelease, releaseBefore] = released;
+ok(
+  released.length >= 2 &&
+    (host.startsWith('## [Unreleased]') || host.startsWith(lastRelease.heading)) &&
+    host.includes(lastRelease.heading) &&
+    !host.includes(`## [${releaseBefore.version}]`),
+  'a host build: Unreleased (when it has entries) and the last release', host.split('\n').filter((l) => l.startsWith('## ')).join(' | '));
 ok(P.hostBuildNotes('## [Unreleased]\n\n## [1.0.11] - x\n\n- a\n') === '## [1.0.11] - x\n\n- a', 'an empty Unreleased is left out');
 ok(P.hostBuildNotes('nothing') === '' && P.hostBuildNotes('') === '', 'no sections: empty');
-ok(P.lastReleasedVersion(md) === '1.0.11', 'the last released version');
+ok(P.lastReleasedVersion(md) === lastRelease.version, 'the last released version');
 
 // ----- odd input never throws
 for (const odd of [null, undefined, '', '\n\n', '# Title only', '###', '## ', '- a bullet, nothing else', '   indented text', '## [1.0.1]\n  continuation with no entry', '* star bullet\n+ plus bullet', '## [x] - \r\n### Fixed\r\n- crlf\r\n']) {
@@ -121,7 +129,7 @@ ok(r.status === 0 && r.stdout.trim() === host, 'host prints the host build\'s no
 r = cli('host', join(tmp, 'missing.md'));
 ok(r.status === 0 && r.stdout === '', 'host never fails: a missing changelog prints nothing');
 r = cli('last-release');
-ok(r.status === 0 && r.stdout.trim() === '1.0.11', 'last-release prints the version');
+ok(r.status === 0 && r.stdout.trim() === lastRelease.version, 'last-release prints the version');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

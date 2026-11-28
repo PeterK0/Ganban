@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { hasDaemon, toggleCommentReaction, type ReactionSummary } from '../lib/daemon';
+import type { ReactionSummary } from '../lib/daemon';
 import { customEmojiUrl } from '../lib/emoji';
 import EmojiPicker from './EmojiPicker';
+import { useHostApi } from '../lib/hostApi';
 
 /** Render a reaction's glyph: a custom `:name:` emoji as its image, else the
  * unicode char verbatim. */
@@ -24,6 +25,7 @@ export default function CommentReactions({
   reactions: ReactionSummary[];
   onChanged: () => void;
 }) {
+  const { hasDaemon, toggleCommentReaction } = useHostApi();
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
 

@@ -1,25 +1,31 @@
 // Standalone task window: the same TaskEditor, alone in its own OS window.
 // Booted by main.tsx when the URL carries ?pane=task&project=..&task=..
-// Transport is inherited via shared localStorage (active workspace, tokens).
+// `ws` names the workspace the task belongs to (ids repeat across hosts). main.tsx binds the
+// window to it before the first render, so every call it makes goes to that host, whatever
+// another window makes active.
 
 import { useCallback, useEffect, useState } from 'react';
 import { isWebClient } from '../lib/daemon';
 import ThemeProvider from '../components/ThemeProvider';
 import TaskEditor from '../components/TaskEditor';
-import { getTasks } from '../lib/api';
+import { getActiveWorkspaceId, getWorkspace } from '../lib/workspaces';
+import { wsGetTasks } from '../lib/workspaceData';
 import type { Task } from '../types';
 import { ProjectTasksIcon } from '../components/DetailPane';
 import { openInProjectTasks } from '../lib/gotoTask';
 import { useTitleBarInset } from '../lib/titleBar';
 
-export default function TaskWindow({ projectId, taskId }: { projectId: number; taskId: number }) {
+export default function TaskWindow({ ws: wsParam, projectId, taskId }: { ws: string | null; projectId: number; taskId: number }) {
+  const [ws] = useState(() => wsParam ?? getActiveWorkspaceId());
   const [task, setTask] = useState<Task | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const titleInset = useTitleBarInset();
 
   const load = useCallback(async () => {
     try {
-      const all = await getTasks(projectId);
+      const host = getWorkspace(ws);
+      if (!host) throw new Error('This task\u2019s workspace is no longer connected.');
+      const all = await wsGetTasks(host, projectId);
       const t = all.find((x) => x.id === taskId) ?? null;
       if (!t) setErr('This task no longer exists (deleted or archived).');
       else {
@@ -29,7 +35,7 @@ export default function TaskWindow({ projectId, taskId }: { projectId: number; t
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
-  }, [projectId, taskId]);
+  }, [ws, projectId, taskId]);
 
   useEffect(() => {
     void load();

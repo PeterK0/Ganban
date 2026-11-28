@@ -1,0 +1,74 @@
+name: Windows check
+
+# A cargo check of the server and the desktop shell (gansty) on Windows. Nobody can compile the
+# Windows side on a Mac, so this is where a Windows-only error shows before a release does.
+# Windows minutes count double, so it runs only when a file with OS-specific code changes (the
+# list below; `npm run test:noconsole` fails when a file gains such code and isn't listed), or on
+# request (Actions → Windows check → Run workflow).
+
+on:
+  push:
+    paths:
+      - 'crates/core/src/process.rs'
+      - 'crates/server/src/pi_rpc.rs'
+      - 'crates/server/src/pi_sandbox.rs'
+      - 'crates/tauri-plugin-apk-updater/src/lib.rs'
+      - 'src-tauri/src/ai_engine.rs'
+      - 'src-tauri/src/app_update.rs'
+      - 'src-tauri/src/lib.rs'
+      - 'src-tauri/src/system_open.rs'
+      - 'src-tauri/src/text_substitution.rs'
+      - 'src-tauri/src/window_close.rs'
+      - '.github/workflows/windows-check.yml'
+  pull_request:
+    paths:
+      - 'crates/core/src/process.rs'
+      - 'crates/server/src/pi_rpc.rs'
+      - 'crates/server/src/pi_sandbox.rs'
+      - 'crates/tauri-plugin-apk-updater/src/lib.rs'
+      - 'src-tauri/src/ai_engine.rs'
+      - 'src-tauri/src/app_update.rs'
+      - 'src-tauri/src/lib.rs'
+      - 'src-tauri/src/system_open.rs'
+      - 'src-tauri/src/text_substitution.rs'
+      - 'src-tauri/src/window_close.rs'
+      - '.github/workflows/windows-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    # The release's Windows build machine.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+          key: windows-check
+
+      # Tauri's context macro and the embedded server read the built web UI (dist/). A check
+      # needs only that it exists, so a stub stands in for the vite build.
+      - name: Stub the web UI
+        shell: bash
+        run: mkdir -p dist && echo '<!doctype html><title>Ganban</title>' > dist/index.html
+
+      - name: Check the server
+        run: cargo check -p ganban-server
+
+      - name: Check the desktop shell
+        run: cargo check -p gansty

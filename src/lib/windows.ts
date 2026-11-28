@@ -1,9 +1,12 @@
 // Multi-window support (desktop only). Every extra window is the same built
 // app booted with a `?pane=` query — main.tsx routes it to a standalone shell
-// instead of the full App. All windows share the profile's localStorage, so
-// the transport (active workspace, tokens, theme) is simply inherited.
+// instead of the full App. All windows share the profile's localStorage (the workspace
+// registry, theme). A task's or a pinned tab's window names its workspace in the URL and
+// is bound to it for its life (main.tsx), and so is a whole second app window: it starts on
+// the workspace it was opened in, and its own switcher moves only itself.
 
 import { isTauri, isWebClient } from './daemon';
+import { getActiveWorkspaceId } from './workspaces';
 import { pinWindowLabel, type Pin } from './pinnedTabs.pure';
 import { TAB_MODULES } from '../tabs/modules';
 
@@ -22,23 +25,24 @@ async function overlayTitleBar(barHeight: 60 | 44) {
 
 /** Open a task in its own window (or focus it if it's already open).
  * Returns false when not running in the desktop app. */
-export async function openTaskWindow(taskId: number, projectId: number, title?: string): Promise<boolean> {
+export async function openTaskWindow(taskId: number, projectId: number, title?: string, ws = getActiveWorkspaceId()): Promise<boolean> {
+  // The window shows the task of workspace `ws` (ids repeat across hosts): in its URL and label.
+  const q = `?pane=task&ws=${encodeURIComponent(ws)}&project=${projectId}&task=${taskId}`;
+  const label = `task-${ws.replace(/[^a-zA-Z0-9_-]/g, '_')}-${projectId}-${taskId}`;
   // A browser has windows too — the same ?pane= URL in a real popup.
   if (isWebClient()) {
-    window.open(`?pane=task&project=${projectId}&task=${taskId}`, `task-${projectId}-${taskId}`,
-      'width=820,height=860,noopener');
+    window.open(q, label, 'width=820,height=860,noopener');
     return true;
   }
   if (!isTauri()) return false;
   const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-  const label = `task-${projectId}-${taskId}`;
   const existing = await WebviewWindow.getByLabel(label);
   if (existing) {
     await existing.setFocus().catch(() => {});
     return true;
   }
   new WebviewWindow(label, {
-    url: `index.html?pane=task&project=${projectId}&task=${taskId}`,
+    url: `index.html${q}`,
     title: title ? `${title} — Ganban` : `Task #${taskId} — Ganban`,
     width: 820,
     height: 860,
@@ -49,8 +53,8 @@ export async function openTaskWindow(taskId: number, projectId: number, title?: 
 
 /** A pinned tab in its own window (the pin's "Open in new window"): the project page,
  * alone, opened at that tab. One window per pin; a second click focuses it. A tab module
- * may open its own window instead (`openPinWindow`, src/tabs/modules.ts). Like every extra
- * window, it uses the shared transport: the caller makes the pin's workspace the active one first. */
+ * may open its own window instead (`openPinWindow`, src/tabs/modules.ts). The window is
+ * bound to the pin's workspace (main.tsx), whatever is active elsewhere. */
 export async function openPinnedTabWindow(pin: Pin, title: string): Promise<boolean> {
   const own = TAB_MODULES.find((m) => m.id === pin.tab)?.openPinWindow?.(pin);
   if (own) return own;
@@ -79,7 +83,8 @@ export async function openAppWindow(): Promise<boolean> {
   if (!isTauri()) return false;
   const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
   new WebviewWindow(`extra-${Date.now()}`, {
-    url: 'index.html',
+    // It names its workspace, so main.tsx binds it: the main window's switches don't move it.
+    url: `index.html?ws=${encodeURIComponent(getActiveWorkspaceId())}`,
     title: 'Ganban',
     width: 1280,
     height: 820,

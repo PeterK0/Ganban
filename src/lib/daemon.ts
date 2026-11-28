@@ -24,7 +24,7 @@ const FORCE_MOBILE_KEY = "ganban-force-mobile";
  * daemon request.
  */
 export function getDeviceToken(): string | null {
-  return localStorage.getItem(DEVICE_TOKEN_KEY);
+  return currentTransport().token;
 }
 export function setDeviceToken(token: string | null): void {
   if (token) localStorage.setItem(DEVICE_TOKEN_KEY, token);
@@ -38,8 +38,11 @@ let onUnauthorized: (() => void) | null = null;
  * was one: "signed out by the host" means a token we held was rejected. A 401
  * on a fresh device with no token is simply "not signed in yet", and saying
  * otherwise sent a brand-new Home Screen app looking for a revocation. */
-function handleUnauthorized(): void {
-  const hadToken = !!getDeviceToken();
+function handleUnauthorized(t: Transport): void {
+  // A call pinned to another host (a bound editor, a window bound to its workspace) holds
+  // that host's own credential: its 401 is the caller's error, not this session's sign-out.
+  if (!isSharedActive(t)) return;
+  const hadToken = !!t.token;
   setDeviceToken(null);
   if (hadToken && onUnauthorized) onUnauthorized();
 }
@@ -58,7 +61,7 @@ function normalizeBaseUrl(url: string): string {
 
 /** The configured daemon base URL (e.g. `http://100.x.y.z:8765`), or null. */
 export function getDaemonBaseUrl(): string | null {
-  const v = localStorage.getItem(DAEMON_URL_KEY);
+  const v = currentTransport().url;
   return v && v.trim() ? normalizeBaseUrl(v) : null;
 }
 
@@ -94,11 +97,7 @@ const TRANSPORT_MODE_KEY = "ganban-transport-mode"; // "local" | "online"
 /** The desktop's data source: its own local DB ("local") or a remote host over
  * HTTP ("online"). Only meaningful on the desktop; mobile/web are always HTTP. */
 export function getTransportMode(): "local" | "online" {
-  try {
-    return localStorage.getItem(TRANSPORT_MODE_KEY) === "online" ? "online" : "local";
-  } catch {
-    return "local";
-  }
+  return currentTransport().mode;
 }
 export function setTransportMode(mode: "local" | "online"): void {
   try {
@@ -106,6 +105,101 @@ export function setTransportMode(mode: "local" | "online"): void {
   } catch {
     /* ignore */
   }
+}
+
+/** Where a call goes: a host's address, the credential it takes, and who answers its
+ * commands: this desktop's own database ("local") or the host over HTTP ("online"). */
+export interface Transport {
+  url: string | null;
+  token: string | null;
+  mode: "local" | "online";
+  /** Its workspace is no longer connected: every call through it is refused. */
+  gone?: boolean;
+}
+
+// The transport keys above mirror the active workspace (workspaces.ts) and are shared by
+// every window of the app. This module is the only reader: everything else asks
+// currentTransport(), which a bound window (bindWindowTransport) or a pinned call
+// (withTransport) answers from memory instead.
+let storedCache: { key: string; t: Transport } | null = null;
+function storedTransport(): Transport {
+  let url: string | null = null;
+  let token: string | null = null;
+  let mode: "local" | "online" = "local";
+  try {
+    url = localStorage.getItem(DAEMON_URL_KEY);
+    token = localStorage.getItem(DEVICE_TOKEN_KEY);
+    mode = localStorage.getItem(TRANSPORT_MODE_KEY) === "online" ? "online" : "local";
+  } catch {
+    /* no storage: the defaults */
+  }
+  // The same object while the keys don't change, so a call can tell it used them.
+  const key = `${url}\u0000${token}\u0000${mode}`;
+  if (storedCache?.key !== key) storedCache = { key, t: { url, token, mode } };
+  return storedCache.t;
+}
+/** The shared active transport, as the main window uses it (never a bound window's or a
+ * pinned call's): for the workspace registry's own bookkeeping. */
+export function sharedTransport(): Transport {
+  return storedTransport();
+}
+/** Whether `t` is the shared active transport as it is now (not a bound window's, not a
+ * pinned call's, not one the active workspace or a sign-out has since replaced). */
+function isSharedActive(t: Transport): boolean {
+  return !windowSource && storedTransport() === t;
+}
+
+let windowSource: (() => Transport) | null = null;
+let scoped: Transport | null = null;
+
+/** Whether this desktop's transport was ever chosen (a fresh install has not). */
+export function transportModeChosen(): boolean {
+  try {
+    return localStorage.getItem(TRANSPORT_MODE_KEY) != null;
+  } catch {
+    return false;
+  }
+}
+
+/** Why a call through a workspace that's gone was refused. */
+export const GONE_MESSAGE = "That workspace is no longer connected, so nothing was sent.";
+
+/** Bind this window to one host for its whole life (a task or pinned tab's window): its
+ * calls go where `source` says, whatever another window makes active. workspaces.ts calls it. */
+export function bindWindowTransport(source: () => Transport): void {
+  windowSource = source;
+}
+
+/** Whether a pinned call is running (withTransport): a plain call now would go to its host. */
+export function isPinned(): boolean {
+  return scoped !== null;
+}
+
+/** The transport a call made now goes through: a pinned call's, else the window's own,
+ * else the active workspace's. */
+export function currentTransport(): Transport {
+  return scoped ?? (windowSource ? windowSource() : storedTransport());
+}
+
+/** Run `fn` with every request it creates synchronously sent through `t`. A request made
+ * after an await inside `fn` isn't covered: such a function takes its host at entry
+ * ({@link hostNow}) and sends each later request through it. */
+export function withTransport<T>(t: Transport, fn: () => T): T {
+  const prev = scoped;
+  scoped = t;
+  try {
+    return fn();
+  } finally {
+    scoped = prev;
+  }
+}
+
+/** The host calls go to now, kept: `const on = hostNow()` at a function's entry, then
+ * `await on(() => nextRequest())` after each await, so a workspace switch in between
+ * can't send the rest of its work to another host. */
+export function hostNow(): <T>(fn: () => T) => T {
+  const t = currentTransport();
+  return (fn) => withTransport(t, fn);
 }
 
 /** Whether we are running inside the Tauri runtime (desktop or the native app). */
@@ -146,9 +240,11 @@ export function isHostedClient(): boolean {
 
 /** The base URL to use for daemon calls: a web client is served by the daemon, so
  * its own origin is authoritative; the native app uses its enrolled URL. */
-function effectiveBaseUrl(): string | null {
-  if (isWebClient()) return window.location.origin.replace(/\/+$/, "");
-  return getDaemonBaseUrl();
+function effectiveBaseUrl(t: Transport = currentTransport()): string | null {
+  // A browser's own calls go to the host that served it; a call pinned to another
+  // workspace's host (an editor of its item) goes there.
+  if (isWebClient() && t === storedTransport()) return window.location.origin.replace(/\/+$/, "");
+  return t.url && t.url.trim() ? normalizeBaseUrl(t.url) : null;
 }
 
 /** The base URL the app's daemon calls currently target (web client = page
@@ -420,13 +516,14 @@ const isDiskFile = (s: File | DiskFile): s is DiskFile => !(s instanceof Blob);
  * answer into a parsed result or a DaemonError. `source` is a File the page
  * holds, or (desktop) a file on disk that Rust streams itself. */
 async function managedUpload<T>(
+  tp: Transport,
   url: string,
   source: File | DiskFile,
   opts: UploadOptions,
   label?: string
 ): Promise<T> {
   const headers: Record<string, string> = { "content-type": "application/octet-stream" };
-  const token = getDeviceToken();
+  const token = tp.token;
   if (token) headers["authorization"] = `Bearer ${token}`;
   return trackUpload<T>(
     { name: label ?? source.name, size: source.size, target: opts.target, group: opts.group, quiet: opts.quiet },
@@ -443,7 +540,7 @@ async function managedUpload<T>(
         } catch {
           /* non-JSON */
         }
-        if (res.status === 401) handleUnauthorized();
+        if (res.status === 401) handleUnauthorized(tp);
         throw new DaemonError(msg, res.status);
       }
       return (res.text ? JSON.parse(res.text) : undefined) as T;
@@ -550,9 +647,13 @@ export async function daemonFetch<T>(
   baseOverride?: string,
   timeoutMs = 8000
 ): Promise<T> {
-  const base = baseOverride ? normalizeBaseUrl(baseOverride) : effectiveBaseUrl();
+  // The host is taken once, here: the request and its 401 handling both use it.
+  const tp = currentTransport();
+  const base = baseOverride ? normalizeBaseUrl(baseOverride) : effectiveBaseUrl(tp);
   if (!base) {
-    throw new DaemonError("No daemon URL configured. Connect to a daemon first.");
+    throw new DaemonError(
+      tp.gone ? GONE_MESSAGE : "No daemon URL configured. Connect to a daemon first."
+    );
   }
 
   // Fail fast instead of hanging forever on an unreachable host (fetch has no
@@ -560,7 +661,7 @@ export async function daemonFetch<T>(
   // body, so bodyless GET/DELETE stay CORS "simple" requests (no preflight).
   const headers: Record<string, string> = { ...(init?.headers as Record<string, string> | undefined) };
   if (init?.body != null) headers["content-type"] = "application/json";
-  const token = getDeviceToken();
+  const token = tp.token;
   if (token) headers["authorization"] = `Bearer ${token}`;
 
   const controller = new AbortController();
@@ -605,7 +706,7 @@ export async function daemonFetch<T>(
     }
     // Token expired or revoked → drop it and let the app re-enroll.
     if (res.status === 401) {
-      handleUnauthorized();
+      handleUnauthorized(tp);
     }
     throw new DaemonError(msg, res.status, code, current);
   }
@@ -853,10 +954,11 @@ export async function listAtlasFiles(id: number): Promise<AtlasLibraryListing> {
 /** Upload into a MANAGED library folder. NEVER indexes — press “Index now”
  * (or enable auto-index, which debounces behind a 90s quiet period). */
 export async function uploadAtlasFile(id: number, file: File, relPath?: string, opts: UploadOptions = {}): Promise<void> {
-  const base = effectiveBaseUrl();
-  if (!base) throw new DaemonError("Not connected to a daemon.");
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
+  if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
   const q = new URLSearchParams({ rel_path: relPath || file.name });
-  await managedUpload<unknown>(`${base}/atlas/collections/${id}/files?${q.toString()}`, file, { target: "Atlas library", ...opts }, relPath || file.name);
+  await managedUpload<unknown>(tp, `${base}/atlas/collections/${id}/files?${q.toString()}`, file, { target: "Atlas library", ...opts }, relPath || file.name);
 }
 
 export async function deleteAtlasFile(id: number, relPath: string): Promise<void> {
@@ -1211,15 +1313,16 @@ export interface PullProgress {
 /** Owner-only: pull an Ollama model on the host, streaming progress. Resolves
  * when the pull finishes; throws on transport/HTTP/pull error. */
 export async function pullModel(model: string, onProgress: (p: PullProgress) => void, signal?: AbortSignal): Promise<void> {
-  const base = effectiveBaseUrl();
-  if (!base) throw new DaemonError("Not connected to a daemon.");
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
+  if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
   const headers: Record<string, string> = { "content-type": "application/json" };
-  const token = getDeviceToken();
+  const token = tp.token;
   if (token) headers["authorization"] = `Bearer ${token}`;
 
   const res = await streamFetch(`${base}/ai/pull`, { method: "POST", headers, body: JSON.stringify({ model }), signal }, 0);
   if (res.status === 401) {
-    handleUnauthorized();
+    handleUnauthorized(tp);
     throw new DaemonError("Session expired — re-pair with the host.", 401);
   }
   if (!res.ok || !res.body) {
@@ -1368,11 +1471,12 @@ export async function runLocalAgentTask(body: {
  * that long fails over Tailscale, same as agent tasks). We poll the shared
  * async-job endpoint until done. Returns the extracted markdown text. */
 export async function ocrPdf(bytes: Uint8Array, fileName = "scan.pdf"): Promise<string> {
-  const base = effectiveBaseUrl();
-  if (!base) throw new DaemonError("Not connected to a daemon.");
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
+  if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
   const encoded = fileName.replace(/ /g, "%20").replace(/#/g, "%23").replace(/&/g, "%26").replace(/\?/g, "%3F");
   const headers: Record<string, string> = { "content-type": "application/pdf" };
-  const token = getDeviceToken();
+  const token = tp.token;
   if (token) headers["authorization"] = `Bearer ${token}`;
   const res = await transportFetch(
     `${base}/ai/ocr?file_name=${encoded}`,
@@ -1390,8 +1494,8 @@ export async function ocrPdf(bytes: Uint8Array, fileName = "scan.pdf"): Promise<
   // Poll every 2s until the OCR job completes (or 10 minutes elapse).
   const deadline = Date.now() + 600_000;
   while (Date.now() < deadline) {
-    const status = await daemonFetch<{ status: string; result?: { text?: string } | null; error?: string | null }>(
-      `/ai/agent-task/${job_id}`,
+    const status = await withTransport(tp, () =>
+      daemonFetch<{ status: string; result?: { text?: string } | null; error?: string | null }>(`/ai/agent-task/${job_id}`),
     );
     if (status.status === "done") {
       if (status.error) throw new DaemonError(`OCR failed: ${status.error}`);
@@ -1455,15 +1559,16 @@ export async function getDiagnostics(): Promise<DiagnosticsBundle> {
  * by default, or a named `*.log` from the host's log dir. Returns text + the
  * host's filename (for the saved file). */
 export async function fetchHostLog(file?: string): Promise<{ name: string; text: string }> {
-  const base = effectiveBaseUrl();
-  if (!base) throw new DaemonError("Not connected to a daemon.");
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
+  if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
   const headers: Record<string, string> = {};
-  const token = getDeviceToken();
+  const token = tp.token;
   if (token) headers["authorization"] = `Bearer ${token}`;
   const qs = file ? `?file=${encodeURIComponent(file)}` : "";
   const res = await transportFetch(`${base}/diagnostics/log${qs}`, { headers }, 0);
   if (res.status === 401) {
-    handleUnauthorized();
+    handleUnauthorized(tp);
     throw new DaemonError("Session expired — re-pair with the host.", 401);
   }
   if (!res.ok) throw new DaemonError(`HTTP ${res.status}`, res.status);
@@ -1714,10 +1819,11 @@ export async function runOracleWorkflow(
   from?: string,
   only = false
 ): Promise<OracleRunResult> {
-  const { job_id } = await daemonFetch<{ job_id: string }>(`/ai/oracle/${id}/run`, {
+  const on = hostNow(); // every poll goes to the host the run started on
+  const { job_id } = await on(() => daemonFetch<{ job_id: string }>(`/ai/oracle/${id}/run`, {
     method: "POST",
     body: JSON.stringify(from ? { from, only } : {}),
-  });
+  }));
   // The run is a SERVER job — the client's only job is to keep listening.
   // Local models on modest hardware legitimately take 10+ minutes per step
   // (field: a desktop-class host chewing a 4-model news digest), so the poll follows
@@ -1725,12 +1831,12 @@ export async function runOracleWorkflow(
   // absolute safety net against zombie jobs.
   const deadline = Date.now() + 90 * 60_000;
   while (Date.now() < deadline) {
-    const st = await daemonFetch<{
+    const st = await on(() => daemonFetch<{
       status: string;
       progress?: Pick<OracleRunResult, 'run_id' | 'nodes'> | null;
       result?: OracleRunResult | null;
       error?: string | null;
-    }>(`/ai/agent-task/${job_id}`);
+    }>(`/ai/agent-task/${job_id}`));
     if (st.status === "done") {
       if (st.error) throw new DaemonError(`Run failed: ${st.error}`);
       return st.result as OracleRunResult;
@@ -1968,15 +2074,16 @@ export async function streamChat(
   handlers: StreamChatHandlers,
   signal?: AbortSignal
 ): Promise<void> {
-  const base = effectiveBaseUrl();
-  if (!base) throw new DaemonError("Not connected to a daemon.");
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
+  if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
   const headers: Record<string, string> = { "content-type": "application/json" };
-  const token = getDeviceToken();
+  const token = tp.token;
   if (token) headers["authorization"] = `Bearer ${token}`;
 
   const res = await streamFetch(`${base}/chat`, { method: "POST", headers, body: JSON.stringify(body), signal }, 0);
   if (res.status === 401) {
-    handleUnauthorized();
+    handleUnauthorized(tp);
     throw new DaemonError("Session expired — re-pair with the host.", 401);
   }
   if (!res.ok || !res.body) {
@@ -2127,15 +2234,16 @@ export async function streamSecretary(
   handlers: SecretaryHandlers,
   signal?: AbortSignal
 ): Promise<void> {
-  const base = effectiveBaseUrl();
-  if (!base) throw new DaemonError("Not connected to a daemon.");
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
+  if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
   const headers: Record<string, string> = { "content-type": "application/json" };
-  const token = getDeviceToken();
+  const token = tp.token;
   if (token) headers["authorization"] = `Bearer ${token}`;
 
   const res = await streamFetch(`${base}/secretary/chat`, { method: "POST", headers, body: JSON.stringify(body), signal }, 0);
   if (res.status === 401) {
-    handleUnauthorized();
+    handleUnauthorized(tp);
     throw new DaemonError("Session expired — re-pair with the host.", 401);
   }
   if (!res.ok || !res.body) {
@@ -2269,10 +2377,11 @@ export async function setProjectTab(projectId: number, tabId: string, enabled: b
  * on file contents, e.g. the PDF tab). Distinct from downloadProjectFile,
  * which saves to disk. */
 export async function fetchProjectFileBytes(fileId: number): Promise<ArrayBuffer> {
-  const base = effectiveBaseUrl();
-  if (!base) throw new DaemonError("Not connected to a daemon.");
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
+  if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
   const headers: Record<string, string> = {};
-  const token = getDeviceToken();
+  const token = tp.token;
   if (token) headers["authorization"] = `Bearer ${token}`;
   const res = await streamFetch(`${base}/projects/files/${fileId}/download`, { headers }, 0);
   if (!res.ok) throw new DaemonError(`HTTP ${res.status}`, res.status);
@@ -2283,10 +2392,11 @@ export async function fetchProjectFileBytes(fileId: number): Promise<ArrayBuffer
  * getDaemonFileBlob, whose desktop branch reads the local replica — wrong on
  * a desktop in online mode, where blobs live only on the host). */
 export async function fetchAttachmentBytes(attachmentId: number): Promise<ArrayBuffer> {
-  const base = effectiveBaseUrl();
-  if (!base) throw new DaemonError("Not connected to a daemon.");
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
+  if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
   const headers: Record<string, string> = {};
-  const token = getDeviceToken();
+  const token = tp.token;
   if (token) headers["authorization"] = `Bearer ${token}`;
   const res = await streamFetch(`${base}/files/${attachmentId}`, { headers }, 0);
   if (!res.ok) throw new DaemonError(`HTTP ${res.status}`, res.status);
@@ -2320,9 +2430,12 @@ export interface HostStats {
   history: { ts: string; cpu_pct: number; gpu_pct?: number | null; mem_used: number; mem_total: number; disk_free: number; disk_total: number; db_bytes: number }[];
 }
 /** Host vitals. `history: false` skips the 8-hour series (the live tiles and
- * the header chip only need `now`) — see lib/hostPoll.ts for the shared pollers. */
-export async function getHostStats(opts: { history?: boolean } = {}): Promise<HostStats> {
-  return daemonFetch<HostStats>(opts.history === false ? "/system/stats?history=0" : "/system/stats");
+ * the header chip only need `now`) — see lib/hostPoll.ts for the shared pollers.
+ * `gpu: true` says the GPU figure is on screen, so the host may read a fresh one
+ * (it starts a program for it); without it the host sends its last reading, if recent. */
+export async function getHostStats(opts: { history?: boolean; gpu?: boolean } = {}): Promise<HostStats> {
+  const q = [opts.history === false ? "history=0" : "", opts.gpu ? "gpu=1" : ""].filter(Boolean).join("&");
+  return daemonFetch<HostStats>(q ? `/system/stats?${q}` : "/system/stats");
 }
 
 export interface PendingProposal {
@@ -2503,14 +2616,15 @@ export async function listAgentActions(projectId?: number | null, limit = 100): 
  * query). Returns the created attachment. Used by networked clients (the desktop
  * shares local files instead). */
 export async function uploadSharedFile(taskId: number, file: File, opts: UploadOptions = {}): Promise<unknown> {
-  const base = effectiveBaseUrl();
-  if (!base) throw new DaemonError("Not connected to a daemon.");
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
+  if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
   const q = new URLSearchParams({
     task_id: String(taskId),
     file_name: file.name,
     file_type: file.type || "application/octet-stream",
   });
-  return managedUpload<unknown>(`${base}/files/upload?${q.toString()}`, file, opts);
+  return managedUpload<unknown>(tp, `${base}/files/upload?${q.toString()}`, file, opts);
 }
 
 /** Upload a file onto a task as a host-stored attachment, keeping its path
@@ -2523,15 +2637,16 @@ export async function uploadTaskFile(
   relPath?: string,
   opts: UploadOptions = {}
 ): Promise<unknown> {
-  const base = effectiveBaseUrl();
-  if (!base) throw new DaemonError("Not connected to a daemon.");
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
+  if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
   const q = new URLSearchParams({
     task_id: String(taskId),
     file_name: file.name,
     file_type: (isDiskFile(file) ? guessContentType(file.name) : file.type) || "application/octet-stream",
   });
   if (relPath) q.set("rel_path", relPath);
-  return managedUpload<unknown>(`${base}/files/upload?${q.toString()}`, file, opts, relPath || file.name);
+  return managedUpload<unknown>(tp, `${base}/files/upload?${q.toString()}`, file, opts, relPath || file.name);
 }
 
 /** Upload a file onto an event (host-stored, no project quota), keeping its
@@ -2542,15 +2657,16 @@ export async function uploadEventFile(
   relPath?: string,
   opts: UploadOptions = {}
 ): Promise<unknown> {
-  const base = effectiveBaseUrl();
-  if (!base) throw new DaemonError("Not connected to a daemon.");
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
+  if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
   const q = new URLSearchParams({
     event_id: String(eventId),
     file_name: file.name,
     file_type: (isDiskFile(file) ? guessContentType(file.name) : file.type) || "application/octet-stream",
   });
   if (relPath) q.set("rel_path", relPath);
-  return managedUpload<unknown>(`${base}/event-files/upload?${q.toString()}`, file, opts, relPath || file.name);
+  return managedUpload<unknown>(tp, `${base}/event-files/upload?${q.toString()}`, file, opts, relPath || file.name);
 }
 
 /** Save an event file via the browser/webview. */
@@ -2572,10 +2688,11 @@ export async function getDaemonFileBlob(id: number): Promise<Blob> {
   // response now carries Content-Type, so the blob is typed correctly for <img>.
   // The Tauri invoke path is a fallback for the rare no-daemon-yet window
   // (early startup, before the loopback port is known).
-  const base = effectiveBaseUrl();
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
   if (base) {
     const headers: Record<string, string> = {};
-    const token = getDeviceToken();
+    const token = tp.token;
     if (token) headers["authorization"] = `Bearer ${token}`;
     const res = await streamFetch(`${base}/files/${id}`, { headers }, 0);
     if (!res.ok) throw new DaemonError(`image ${res.status}`, res.status);
@@ -2591,10 +2708,11 @@ export async function getDaemonFileBlob(id: number): Promise<Blob> {
  * NOT /files/:id (that route is for task attachments). Using the wrong route
  * returns a 404, which surfaces as "cannot locate the file". */
 export async function getProjectFileBlob(fileId: number): Promise<Blob> {
-  const base = effectiveBaseUrl();
-  if (!base) throw new DaemonError("Not connected to a daemon.");
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
+  if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
   const headers: Record<string, string> = {};
-  const token = getDeviceToken();
+  const token = tp.token;
   if (token) headers["authorization"] = `Bearer ${token}`;
   const res = await streamFetch(`${base}/projects/files/${fileId}/download`, { headers }, 0);
   if (!res.ok) throw new DaemonError(`project file ${res.status}`, res.status);
@@ -2826,6 +2944,7 @@ export async function capturePageToProject(
   onStatus?: (s: string) => void
 ): Promise<ProjectFile[]> {
   if (!isTauri() || isMobilePlatform()) throw new DaemonError("Saving webpages needs the desktop app.");
+  const on = hostNow(); // the files go to the project's host, as it was when the capture began
   const { invoke } = await import("@tauri-apps/api/core");
   const { listen } = await import("@tauri-apps/api/event");
 
@@ -2874,19 +2993,19 @@ export async function capturePageToProject(
               const text = gz ? await gunzipB64(bufs.text.join("")) : bufs.text.join("");
               const files: ProjectFile[] = [];
               files.push(
-                await uploadProjectFile(
+                await on(() => uploadProjectFile(
                   projectId,
                   new File([html], `${slug}.html`, { type: "text/html" }),
                   `pages/${slug}.html`
-                )
+                ))
               );
               if (text.trim()) {
                 files.push(
-                  await uploadProjectFile(
+                  await on(() => uploadProjectFile(
                     projectId,
                     new File([text], `${slug}.txt`, { type: "text/plain" }),
                     `pages/${slug}.txt`
-                  )
+                  ))
                 );
               }
               await invoke("page_capture_stop");
@@ -2947,10 +3066,11 @@ export async function moveProjectFiles(projectId: number, ids: number[], dir: st
  * chunked byte channel is the binary-safe path (getProjectFileBlob's, i.e.
  * how My Models images already load). */
 export async function daemonFetchBlob(urlPath: string, timeoutMs = 15000, signal?: AbortSignal): Promise<Blob> {
-  const base = effectiveBaseUrl();
-  if (!base) throw new DaemonError("Not connected to a daemon.");
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
+  if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
   const headers: Record<string, string> = {};
-  const token = getDeviceToken();
+  const token = tp.token;
   if (token) headers["authorization"] = `Bearer ${token}`;
   const res = await streamFetch(base + urlPath, { headers, signal }, timeoutMs);
   if (!res.ok) throw new DaemonError(`HTTP ${res.status}`);
@@ -3001,14 +3121,15 @@ export async function uploadProjectFile(
   relPath?: string,
   opts: UploadOptions = {}
 ): Promise<ProjectFile> {
-  const base = effectiveBaseUrl();
-  if (!base) throw new DaemonError("Not connected to a daemon.");
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
+  if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
   const q = new URLSearchParams({
     file_name: file.name,
     file_type: (isDiskFile(file) ? guessContentType(file.name) : file.type) || "application/octet-stream",
   });
   if (relPath) q.set("rel_path", relPath);
-  return managedUpload<ProjectFile>(`${base}/projects/${projectId}/files/upload?${q.toString()}`, file, opts, relPath || file.name);
+  return managedUpload<ProjectFile>(tp, `${base}/projects/${projectId}/files/upload?${q.toString()}`, file, opts, relPath || file.name);
 }
 
 /** Delete a project file (member). */
@@ -3067,10 +3188,11 @@ export async function clearMissingFiles(projectId: number): Promise<{ cleared: n
 
 /** Raw-body POST of a file's bytes (the upload/restore transport). */
 async function rawFilePost<T>(path: string, file: File): Promise<T> {
-  const base = effectiveBaseUrl();
-  if (!base) throw new DaemonError("Not connected to a daemon.");
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
+  if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
   const headers: Record<string, string> = {};
-  const token = getDeviceToken();
+  const token = tp.token;
   if (token) headers["authorization"] = `Bearer ${token}`;
   const res = await transportFetch(`${base}${path}`, { method: "POST", body: file, headers }, 0);
   if (!res.ok) {
@@ -3118,9 +3240,10 @@ export function downloadBlob(fileName: string, blob: Blob): void {
 }
 
 async function deliverDownload(urlPath: string, fileName: string): Promise<void> {
-  const base = effectiveBaseUrl();
-  if (!base) throw new DaemonError("Not connected to a daemon.");
-  const token = getDeviceToken();
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
+  if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
+  const token = tp.token;
   const nid = notify({ kind: "progress", category: "system", title: `Downloading ${fileName}…` });
   try {
     if (isMobilePlatform()) {
@@ -3172,12 +3295,13 @@ async function openDaemonFile(urlPath: string, fileName: string): Promise<void> 
     await deliverDownload(urlPath, fileName);
     return;
   }
-  const base = effectiveBaseUrl();
-  if (!base) throw new DaemonError("Not connected to a daemon.");
+  const tp = currentTransport();
+  const base = effectiveBaseUrl(tp);
+  if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
   const nid = notify({ kind: "progress", category: "system", title: `Opening ${fileName}…` });
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("open_remote_file", { baseUrl: base, token: getDeviceToken() ?? "", urlPath, fileName });
+    await invoke("open_remote_file", { baseUrl: base, token: tp.token ?? "", urlPath, fileName });
     updateNotif(nid, { kind: "success", title: `Opened ${fileName}` });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

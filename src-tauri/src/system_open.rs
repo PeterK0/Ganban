@@ -321,7 +321,7 @@ fn env_note(plan: &EnvPlan) -> String {
 /// Start `program` with Ganban's environment changed by `plan` (the user's). Ok when it's still
 /// running after a moment or exited 0; Err with the reason when it couldn't start or failed.
 fn start(program: &Path, args: &[String], plan: &EnvPlan) -> Result<(), String> {
-    let mut cmd = Command::new(program);
+    let mut cmd = ganban_core::process::command(program);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     apply_plan(&mut cmd, plan);
     let mut tries = 0;
@@ -579,7 +579,7 @@ mod tests {
         let out = dir.join(format!("{name}.out"));
         let script = format!("#!/bin/sh\n{{ echo \"$@\"; /usr/bin/env; }} > '{}'\nexit {code}\n", out.display());
         std::fs::write(dir.join(name), script).unwrap();
-        Command::new("chmod").arg("+x").arg(dir.join(name)).status().unwrap();
+        ganban_core::process::command("chmod").arg("+x").arg(dir.join(name)).status().unwrap();
     }
 
     #[test]
@@ -625,7 +625,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         std::fs::write(dir.join("bin/xdg-open"), "#!/bin/sh\n").unwrap();
         std::fs::write(dir.join("bin/not-executable"), "").unwrap();
-        Command::new("chmod").arg("+x").arg(dir.join("bin/xdg-open")).status().unwrap();
+        ganban_core::process::command("chmod").arg("+x").arg(dir.join("bin/xdg-open")).status().unwrap();
         let bin = dir.join("bin").to_string_lossy().into_owned();
         assert_eq!(find_program("xdg-open", &format!("/nonexistent:{bin}")), Some(dir.join("bin/xdg-open")));
         assert_eq!(find_program("xdg-open", "/nonexistent"), None);

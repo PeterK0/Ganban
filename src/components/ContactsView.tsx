@@ -220,6 +220,7 @@ export default function ContactsView() {
                   <div
                     key={contact.id}
                     onClick={() => handleEditContact(contact)}
+                    data-leap={contact.full_name}
                     className={`g-card g-glint p-5 flex flex-col min-w-0 cursor-pointer transition-colors ${
                       open ? '!border-gold' : 'hover:border-gold/55'
                     }`}

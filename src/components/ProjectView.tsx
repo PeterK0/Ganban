@@ -5,6 +5,7 @@ import { listProjectFiles, listProjectAttachments, listChats, hasDaemon, listAva
 import { Suspense } from 'react';
 import { TAB_PANELS, stashTabIcon } from '../tabs/registry';
 import { TabIcon, type TabIconName } from './icons/TabIcon';
+import RepeatMark from './RepeatMark';
 import TabErrorBoundary from './TabErrorBoundary';
 import type { Area, ProjectStats, Task, Event } from '../types';
 import TaskList from './TaskList';
@@ -32,6 +33,8 @@ import { ResizablePane } from './gilt';
 import { dueTag, statusMark } from './taskMarks';
 import { projectColorClass, projectInitial } from '../lib/projectColor';
 import { isProjectTab } from '../tabs/modules';
+import { NewButtons, NewItemDialog, type Created } from './NewInProject';
+import { projectKey, type NewKind } from '../lib/newItem.pure';
 
 /** A unified tab entry — built-in (TABS) and stash tabs merged so the user can
  * drag-reorder them as one set. */
@@ -121,7 +124,9 @@ type HomeCard = 'tasks' | 'files' | 'storage' | 'time';
  * Clicking a task/event drives the navigable DetailPane on the right; files
  * jump to the Files tab. All scoped to the one project. */
 function ProjectHome({ onGo }: { onGo: (t: Tab, chatId?: number) => void }) {
-  const { selectedProject, setActiveTask, activeTask } = useAppStore();
+  const { selectedProject, setActiveTask, activeTask, projects } = useAppStore();
+  // The "New task / event / area" form for this project, when open.
+  const [newKind, setNewKind] = useState<NewKind | null>(null);
   const [stats, setStats] = useState<ProjectStats | null>(null);
   const [storage, setStorage] = useState<ProjectStorage | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -250,11 +255,27 @@ function ProjectHome({ onGo }: { onGo: (t: Tab, chatId?: number) => void }) {
     close();
   };
 
+  /** A new task or event opens in the detail pane, and the summary refetches so it shows. */
+  const onCreated = (c: Created) => {
+    setNewKind(null);
+    if (c.kind === 'task') openTaskDetail(c.task);
+    else if (c.kind === 'event') {
+      detail.open({ kind: 'event', event: c.event });
+      setDetailHidden(false);
+    } else {
+      // An area shows in the project's preview, with its other areas.
+      detail.open({ kind: 'project', project: c.project });
+      setDetailHidden(false);
+      notify({ kind: 'success', title: `Area “${c.area.name}” added to ${c.project.name}` });
+    }
+    reload();
+  };
+
   return (
     <div className="flex-1 flex min-h-0">
       <ScrollArea className="flex-1 overflow-y-auto bg-mantle">
         <div className="px-8 pt-7 pb-16 flex flex-col gap-7">
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start justify-between gap-4 flex-wrap">
             <div className="min-w-0 flex items-start gap-4">
               <span className={`g-tile lg mt-1.5 ${projectColorClass(selectedProject)}`} aria-hidden="true">
                 {projectInitial(selectedProject.name)}
@@ -266,19 +287,32 @@ function ProjectHome({ onGo }: { onGo: (t: Tab, chatId?: number) => void }) {
               )}
               </div>
             </div>
-            <button
-              onClick={() => setDetailHidden((v) => !v)}
-              className="g-btn g-btn-ghost g-btn-sm shrink-0"
-              title={detailHidden ? 'Show the detail panel' : 'Hide the detail panel'}
-            >
-              {detailHidden ? (
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
-              ) : (
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
-              )}
-              {detailHidden ? 'Show editor' : 'Hide editor'}
-            </button>
+            <div className="flex items-center justify-end gap-2 flex-wrap shrink-0">
+              <NewButtons onPick={setNewKind} />
+              <button
+                onClick={() => setDetailHidden((v) => !v)}
+                className="g-btn g-btn-ghost g-btn-sm shrink-0"
+                title={detailHidden ? 'Show the detail panel' : 'Hide the detail panel'}
+              >
+                {detailHidden ? (
+                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
+                ) : (
+                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
+                )}
+                {detailHidden ? 'Show editor' : 'Hide editor'}
+              </button>
+            </div>
           </div>
+          {newKind && (
+            <NewItemDialog
+              kind={newKind}
+              projects={projects}
+              preferredKey={projectKey(selectedProject)}
+              fixed
+              onClose={() => setNewKind(null)}
+              onCreated={onCreated}
+            />
+          )}
 
           {/* Interactive infographics: one stats card, each stat opens its pop-up. */}
           <div className="g-card grid grid-cols-2 md:grid-cols-4">
@@ -455,6 +489,7 @@ function ProjectHome({ onGo }: { onGo: (t: Tab, chatId?: number) => void }) {
                             <span className={`flex-1 min-w-0 truncate text-sm font-medium ${t.status === 'Done' ? 'text-overlay-0 line-through' : 'text-text'}`}>
                               {t.title}
                             </span>
+                            <RepeatMark task={t} className="shrink-0" />
                             {due && (
                               <span className={`shrink-0 text-xs ${due.late ? 'text-error font-semibold' : 'text-[color:var(--g-mut)]'}`}>{due.label}</span>
                             )}

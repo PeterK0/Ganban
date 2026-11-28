@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { itemMark } from './keyboard/bus';
 import { createPortal } from 'react-dom';
 import { useAppStore } from '../store/appStore';
 import { getTasks, createTask, getTaskTotalTime, getAreas } from '../lib/api';
@@ -6,6 +7,7 @@ import DetailPane, { useDetailStack, type DetailTarget } from './DetailPane';
 import { useDataPulse } from '../lib/livePulse';
 import { useNav } from '../store/navHistory';
 import type { CreateTaskInput, Area, Task } from '../types';
+import RepeatMark, { repeats } from './RepeatMark';
 import TaskVisibilityBadge, { isRestricted } from './TaskVisibilityBadge';
 import ScrollArea from './ScrollArea';
 import { ResizablePane } from './gilt';
@@ -334,6 +336,7 @@ export default function TaskList() {
             </button>
             <button
               onClick={() => setIsCreating(true)}
+              data-kb="new-task"
               title="New task"
               aria-label="New task"
               className="g-btn g-btn-pri g-btn-sm !px-0 w-9 shrink-0"
@@ -450,6 +453,7 @@ export default function TaskList() {
               <div key={g.key}>
                 <button
                   onClick={() => toggleGroup(g.key)}
+                  data-leap-quiet
                   aria-expanded={isOpen}
                   className="group w-full flex items-center gap-2 min-h-8 px-2 mb-0.5 text-left g-deco text-[11px] font-semibold tracking-[0.22em] text-[color:var(--g-mut)] hover:text-[color:var(--g-fg2)]"
                 >
@@ -480,6 +484,8 @@ export default function TaskList() {
                         <button
                           key={task.id}
                           onClick={() => openTask(task)}
+                          data-leap={task.title}
+                          {...itemMark('task', task.id, task.workspaceId)}
                           onDoubleClick={(e) => { e.stopPropagation(); setActiveTask(isActive ? null : task); }}
                           title="Double-click to set as the active task"
                           aria-current={selected ? 'true' : undefined}
@@ -501,11 +507,12 @@ export default function TaskList() {
                             <span className={`block text-sm font-medium break-words line-clamp-2 ${task.status === 'Done' ? 'text-overlay-0 line-through' : 'text-text'}`}>
                               {task.title}
                             </span>
-                            {(isActive || task.pinned || task.priority === 'High' || due || isRestricted(task, areas)) && (
+                            {(isActive || task.pinned || task.priority === 'High' || due || repeats(task) || isRestricted(task, areas)) && (
                               <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
                                 {isActive && <span className="g-tag g-tag-ok !min-h-[22px] !px-2 !text-[11px]">● active</span>}
                                 {task.priority === 'High' && <span className="g-tag g-tag-hi !min-h-[22px] !px-2 !text-[11px]">High</span>}
                                 {due && <span className={`${due.cls} !min-h-[22px] !px-2 !text-[11px]`}>{due.late ? `⚠ ${due.label}` : due.label}</span>}
+                                <RepeatMark task={task} />
                                 {task.pinned && <span className="text-[11px]" title="Pinned">📌</span>}
                                 <TaskVisibilityBadge task={task} areas={areas} />
                               </span>

@@ -202,3 +202,146 @@ async fn ingest_clean_row_takes_host_value_without_conflict() {
         sqlx::query_scalar("SELECT status FROM tasks WHERE id=?").bind(tid).fetch_one(&replica).await.unwrap();
     assert_eq!(status, "Done", "clean local row overwritten by host");
 }
+
+/// A pending local edit is a conflict however its timestamp compares with its
+/// ancestor's. The ancestor's `updated_at` is the host's clock and the edit's is
+/// this device's, so a device whose clock runs behind stamps its edit earlier;
+/// an edit in the same millisecond, or a write that doesn't bump `updated_at`,
+/// stamps it equal. Ingest used to read either as "no local change" and let the
+/// host's value overwrite the edit without a word.
+#[tokio::test]
+async fn ingest_keeps_a_pending_edit_whatever_its_timestamp() {
+    for (tag, stamp) in [("same", None), ("behind", Some("2000-01-01T00:00:00.000000Z"))] {
+        let replica = init_db_role(&temp_db(&format!("stamp_{tag}")), Role::Replica).await.unwrap();
+        let (tid, t_uuid, p_uuid) = seed_task(&replica, "To Do").await;
+        sqlx::query("UPDATE sync_state SET dirty=0, base_snapshot=NULL WHERE entity_type='tasks' AND row_id=?")
+            .bind(tid)
+            .execute(&replica)
+            .await
+            .unwrap();
+        // The local edit: its updated_at left as it was, or set behind the ancestor's.
+        sqlx::query("UPDATE tasks SET status='In Progress', updated_at=COALESCE(?, updated_at) WHERE id=?")
+            .bind(stamp)
+            .bind(tid)
+            .execute(&replica)
+            .await
+            .unwrap();
+
+        let report = sync::ingest(
+            &replica,
+            changes(json!([{
+                "entity": "tasks", "sync_uuid": t_uuid, "op": "upsert",
+                "data": { "status": "Done", "priority": "High" },
+                "fk_refs": { "project_id": p_uuid }
+            }])),
+        )
+        .await
+        .unwrap();
+
+        let conflicts = report["conflicts"].as_array().unwrap();
+        assert_eq!(conflicts.len(), 1, "{tag}: a pending local edit + a host change = a conflict: {report}");
+        assert_eq!(conflicts[0]["clashing_cols"], json!(["status"]), "{tag}");
+        let status: String =
+            sqlx::query_scalar("SELECT status FROM tasks WHERE id=?").bind(tid).fetch_one(&replica).await.unwrap();
+        assert_eq!(status, "In Progress", "{tag}: the local edit is kept for review");
+    }
+}
+
+/// A pending local edit to one field doesn't hold back the host's change to
+/// another: the merge takes it, and the row stays queued for its push.
+#[tokio::test]
+async fn ingest_merges_a_host_change_beside_a_pending_edit() {
+    let replica = init_db_role(&temp_db("beside"), Role::Replica).await.unwrap();
+    let (tid, t_uuid, p_uuid) = seed_task(&replica, "To Do").await;
+    sqlx::query("UPDATE sync_state SET dirty=0, base_snapshot=NULL WHERE entity_type='tasks' AND row_id=?")
+        .bind(tid)
+        .execute(&replica)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tasks SET status='In Progress' WHERE id=?").bind(tid).execute(&replica).await.unwrap();
+
+    let report = sync::ingest(
+        &replica,
+        changes(json!([{
+            "entity": "tasks", "sync_uuid": t_uuid, "op": "upsert",
+            "data": { "status": "To Do", "priority": "High" },
+            "fk_refs": { "project_id": p_uuid }
+        }])),
+    )
+    .await
+    .unwrap();
+
+    assert!(report["conflicts"].as_array().unwrap().is_empty(), "disjoint fields merge: {report}");
+    let (status, priority): (String, String) =
+        sqlx::query_as("SELECT status, priority FROM tasks WHERE id=?").bind(tid).fetch_one(&replica).await.unwrap();
+    assert_eq!((status.as_str(), priority.as_str()), ("In Progress", "High"));
+    let dirty: i64 = sqlx::query_scalar("SELECT dirty FROM sync_state WHERE entity_type='tasks' AND row_id=?")
+        .bind(tid)
+        .fetch_one(&replica)
+        .await
+        .unwrap();
+    assert_eq!(dirty, 1, "the local edit still waits for its push");
+}
+
+/// Two edits on the host in the same millisecond: julianday() reads them as one
+/// instant, and the push used to overwrite the host's edit wholesale instead of
+/// merging around it.
+#[tokio::test]
+async fn push_merges_a_host_edit_in_the_same_millisecond() {
+    let host = init_db_role(&temp_db("same_ms"), Role::Server).await.unwrap();
+    let (tid, t_uuid, p_uuid) = seed_task(&host, "To Do").await;
+    let base_ts = "2026-11-25T22:15:32.552100+00:00";
+    sqlx::query("UPDATE tasks SET updated_at=? WHERE id=?").bind(base_ts).bind(tid).execute(&host).await.unwrap();
+    sqlx::query("UPDATE tasks SET priority='High', updated_at='2026-11-25T22:15:32.552400+00:00' WHERE id=?")
+        .bind(tid)
+        .execute(&host)
+        .await
+        .unwrap();
+
+    let report = sync::push(
+        &host,
+        changes(json!([{
+            "entity": "tasks", "sync_uuid": t_uuid, "base_updated_at": base_ts,
+            "base": { "status": "To Do", "priority": "Medium" },
+            "data": { "status": "In Progress", "priority": "Medium" },
+            "fk_refs": { "project_id": p_uuid }
+        }])),
+    )
+    .await
+    .unwrap();
+
+    assert!(report["conflicts"].as_array().unwrap().is_empty(), "{report}");
+    let (status, priority): (String, String) =
+        sqlx::query_as("SELECT status, priority FROM tasks WHERE id=?").bind(tid).fetch_one(&host).await.unwrap();
+    assert_eq!((status.as_str(), priority.as_str()), ("In Progress", "High"), "the host's edit survives the push");
+}
+
+/// A task binned here (a pending edit) stays binned when the host's copy of it,
+/// still live, arrives with another change: the merge keeps the bin and takes the change.
+#[tokio::test]
+async fn ingest_keeps_a_pending_bin() {
+    let replica = init_db_role(&temp_db("bin"), Role::Replica).await.unwrap();
+    let (tid, t_uuid, p_uuid) = seed_task(&replica, "To Do").await;
+    sqlx::query("UPDATE sync_state SET dirty=0, base_snapshot=NULL WHERE entity_type='tasks' AND row_id=?")
+        .bind(tid)
+        .execute(&replica)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tasks SET archived=1 WHERE id=?").bind(tid).execute(&replica).await.unwrap();
+
+    let report = sync::ingest(
+        &replica,
+        changes(json!([{
+            "entity": "tasks", "sync_uuid": t_uuid, "op": "upsert",
+            "data": { "archived": 0, "priority": "High" },
+            "fk_refs": { "project_id": p_uuid }
+        }])),
+    )
+    .await
+    .unwrap();
+
+    assert!(report["conflicts"].as_array().unwrap().is_empty(), "{report}");
+    let (archived, priority): (i64, String) =
+        sqlx::query_as("SELECT archived, priority FROM tasks WHERE id=?").bind(tid).fetch_one(&replica).await.unwrap();
+    assert_eq!((archived, priority.as_str()), (1, "High"));
+}

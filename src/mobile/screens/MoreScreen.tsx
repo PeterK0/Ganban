@@ -25,7 +25,7 @@ export default function MoreScreen({ onDisconnect }: { onDisconnect: () => void 
   const items: { label: string; sub: string; screen: ReactNode }[] = [
     { label: "Account", sub: "Your profile, your devices, projects & sign out", screen: <AccountScreen onDisconnect={onDisconnect} /> },
     { label: "Assistant", sub: "Chat with an AI grounded in your projects", screen: <AssistantScreen /> },
-    { label: "Search", sub: "Find projects & tasks", screen: <SearchScreen /> },
+    { label: "Search", sub: "Tasks, comments, events, projects", screen: <SearchScreen /> },
     { label: "Reports", sub: "Per-project stats", screen: <ReportsScreen /> },
     { label: "Users", sub: "Manage & switch users", screen: <UsersScreen /> },
     { label: "Bin", sub: "Restore or delete archived items", screen: <BinScreen /> },

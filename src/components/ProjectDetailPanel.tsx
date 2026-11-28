@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { confirmDialog } from '../lib/confirm';
-import { getAreas, createArea, updateArea, deleteArea, getProjectStats, getTasks } from '../lib/api';
+import { hostApi, HostScope } from '../lib/hostApi';
+import { getActiveWorkspaceId } from '../lib/workspaces';
 import type { Area, Project, ProjectStats, Task } from '../types';
 import ScrollArea from './ScrollArea';
 import { areaGem, statusMark } from './taskMarks';
 import { projectColorClass, projectInitial } from '../lib/projectColor';
+import { useDataPulse } from '../lib/livePulse';
 
 
 const UNASSIGNED = -1; // expanded-set sentinel for the "no area" bucket
@@ -21,6 +23,10 @@ export default function ProjectDetailPanel({
   onOpenProject?: (p: Project) => void;
   onOpenTask?: (task: Task) => void;
 }) {
+  // The project's workspace (its tag, else the one active when it opened): every call goes there.
+  const [openedOn] = useState(getActiveWorkspaceId);
+  const hostWs = project.workspaceId ?? openedOn;
+  const { getAreas, createArea, updateArea, deleteArea, getProjectStats, getTasks } = hostApi(hostWs);
   const [areas, setAreas] = useState<Area[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [stats, setStats] = useState<ProjectStats | null>(null);
@@ -33,10 +39,15 @@ export default function ProjectDetailPanel({
 
   const load = () => {
     getAreas(project.id).then(setAreas).catch(() => {});
-    getTasks(project.id, false).then(setTasks).catch(() => {});
+    // Its tasks carry its workspace, so one opened from here opens on its own host.
+    getTasks(project.id, false)
+      .then((ts) => setTasks(project.workspaceId ? ts.map((t) => ({ ...t, workspaceId: project.workspaceId })) : ts))
+      .catch(() => {});
     getProjectStats(project.id).then(setStats).catch(() => setStats(null));
   };
-  useEffect(load, [project.id]);
+  useEffect(load, [project.id, hostWs]);
+  // A new area or task made elsewhere (Home's New area) shows without reopening the panel.
+  useDataPulse(load, ['areas', 'tasks', 'projects']);
 
   const groups = useMemo(() => {
     const out: { key: number; name: string; area: Area | null; tasks: Task[] }[] = areas.map((a) => ({
@@ -88,6 +99,7 @@ export default function ProjectDetailPanel({
   };
 
   return (
+    <HostScope ws={hostWs}>
     <ScrollArea className="h-full bg-surface-0" contentClassName="p-5">
       <div className="flex items-start justify-between gap-3">
         <span className={`g-tile mt-0.5 ${projectColorClass(project)}`} aria-hidden="true">{projectInitial(project.name)}</span>
@@ -230,6 +242,7 @@ export default function ProjectDetailPanel({
         </div>
       </div>
     </ScrollArea>
+    </HostScope>
   );
 }
 

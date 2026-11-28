@@ -83,6 +83,8 @@ pub async fn run_once(
 /// What a sandboxed run is built from, and what to clean up after it.
 struct SandboxSetup {
     plan: pi_sandbox::Plan,
+    /// Read by the macOS and Linux wrappers only.
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
     env: Vec<(String, String)>,
     staged: pi_sandbox::Staged,
     /// The owner's pi config folder (normally `~/.pi/agent`), read here only.
@@ -363,7 +365,7 @@ fn pi_args(model: Option<&str>) -> Vec<String> {
 fn build_command(pi_binary: &str, model: Option<&str>, cwd: &Path, setup: Option<&SandboxSetup>) -> Result<Command> {
     let args = pi_args(model);
     let Some(setup) = setup else {
-        let mut cmd = Command::new(pi_binary);
+        let mut cmd = ganban_core::process::async_command(pi_binary);
         cmd.args(&args).current_dir(cwd);
         return Ok(cmd);
     };
@@ -382,7 +384,7 @@ fn build_command(pi_binary: &str, model: Option<&str>, cwd: &Path, setup: Option
 /// macOS: pi inside `sandbox-exec` with the run's Seatbelt profile.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn seatbelt_command(pi_binary: &str, args: &[String], plan: &pi_sandbox::Plan, env: &[(String, String)]) -> Command {
-    let mut cmd = Command::new("/usr/bin/sandbox-exec");
+    let mut cmd = ganban_core::process::async_command("/usr/bin/sandbox-exec");
     cmd.arg("-p").arg(pi_sandbox::seatbelt_profile(plan)).arg(pi_binary).args(args);
     sandboxed(cmd, plan, env)
 }
@@ -391,7 +393,7 @@ fn seatbelt_command(pi_binary: &str, args: &[String], plan: &pi_sandbox::Plan, e
 /// macOS builds type-check it.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn bwrap_command(pi_binary: &str, args: &[String], plan: &pi_sandbox::Plan, env: &[(String, String)]) -> Command {
-    let mut cmd = Command::new("bwrap");
+    let mut cmd = ganban_core::process::async_command("bwrap");
     cmd.args(pi_sandbox::bwrap_args(plan)).arg(pi_binary).args(args);
     sandboxed(cmd, plan, env)
 }
@@ -415,7 +417,7 @@ pub async fn resolve_pi_binary(db: &ganban_core::Db) -> Option<String> {
 
 /// `which pi` via the shell (tokio::process, not blocking).
 async fn which_pi() -> Option<String> {
-    let out = Command::new("which").arg("pi").output().await.ok()?;
+    let out = ganban_core::process::async_command("which").arg("pi").output().await.ok()?;
     if !out.status.success() {
         return None;
     }

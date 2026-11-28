@@ -1,4 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { encodeRule, ruleOf } from "../../lib/repeat.pure";
+import { repeatInput } from "../../lib/taskForm";
+import RepeatField from "../../components/RepeatField";
 import { confirmDialog } from '../../lib/confirm';
 import type { Contact, Event, FileAttachment, Task, TaskStatus, User } from "../../types";
 import { downloadSharedFile, uploadSharedFile } from "../../lib/daemon";
@@ -28,6 +31,7 @@ import {
   toggleTaskPin,
   unlinkContactFromTask,
   unlinkEventFromTask,
+  updateTask,
   updateTaskStatus,
 } from "../../lib/api";
 import { fmtDayYear, parseWhen, formatDuration } from "../../lib/reportGenerator";
@@ -118,6 +122,44 @@ export default function TaskDetailScreen({ task: initial, onChanged }: { task: T
     onChanged();
   };
 
+  // The Repeat row saves by itself, like Status; a change waits a moment so typing "12" is one save.
+  const [repeatDraft, setRepeatDraft] = useState<string | null>(null);
+  const repeatPending = useRef<{ timer: number; value: string } | null>(null);
+  const saveRepeat = async (value: string) => {
+    repeatPending.current = null;
+    const input = repeatInput(value);
+    // Nothing to save: not a rule, or the rule as it is (the host may have moved its day on since).
+    if (!("repeat" in input) || value === encodeRule(ruleOf(task))) {
+      setRepeatDraft((d) => (d === value ? null : d));
+      return;
+    }
+    try {
+      setTask(await updateTask(task.id, input));
+      onChanged();
+    } catch (e) {
+      alert(errMsg(e));
+    }
+    setRepeatDraft((d) => (d === value ? null : d));
+  };
+  const changeRepeat = (value: string) => {
+    setRepeatDraft(value);
+    if (repeatPending.current) window.clearTimeout(repeatPending.current.timer);
+    repeatPending.current = { value, timer: window.setTimeout(() => void saveRepeat(value), 700) };
+  };
+  const saveRepeatRef = useRef(saveRepeat);
+  saveRepeatRef.current = saveRepeat;
+  useEffect(
+    () => () => {
+      // Leaving with a change still waiting: save it now.
+      const p = repeatPending.current;
+      if (p) {
+        window.clearTimeout(p.timer);
+        void saveRepeatRef.current(p.value);
+      }
+    },
+    [],
+  );
+
   const changeStatus = async (status: TaskStatus) => {
     try {
       setTask(await updateTaskStatus(task.id, status));
@@ -173,6 +215,7 @@ export default function TaskDetailScreen({ task: initial, onChanged }: { task: T
   if (task.deadline) meta.push({ label: "Deadline", value: fmtDayYear(parseWhen(task.deadline)) });
   if (task.cost != null) meta.push({ label: "Cost", value: `${task.cost}${task.currency ? " " + task.currency : ""}` });
   if (task.prefix) meta.push({ label: "Prefix", value: task.prefix });
+  const rule = ruleOf(task);
 
   return (
     <Screen
@@ -195,6 +238,7 @@ export default function TaskDetailScreen({ task: initial, onChanged }: { task: T
         <Field label="Status">
           <Segmented options={TASK_STATUSES} value={task.status} onChange={changeStatus} columns={2} />
         </Field>
+        <RepeatField value={repeatDraft ?? encodeRule(rule)} status={task.status} onChange={changeRepeat} fieldClass="g-field gm-field" />
 
         {task.description && (
           <div>
@@ -245,8 +289,9 @@ export default function TaskDetailScreen({ task: initial, onChanged }: { task: T
 
       {/* Comments */}
       <SectionHeader>Comments</SectionHeader>
+      <div data-comments-for={task.id}>
       {comments.map((c) => (
-        <div key={c.id} className="flex items-start gap-2 pl-4 pr-1 py-3 border-b border-gilt-b">
+        <div key={c.id} data-comment-id={c.id} className="flex items-start gap-2 pl-4 pr-1 py-3 border-b border-gilt-b">
           <div className="min-w-0 flex-1">
             <MarkdownPreview content={c.content} />
             <div className="text-xs gm-mut mt-1">
@@ -281,6 +326,7 @@ export default function TaskDetailScreen({ task: initial, onChanged }: { task: T
           </button>
         </div>
       ))}
+      </div>
       <div className="flex items-end gap-2 p-4">
         <div className="flex-1 min-w-0">
         <textarea

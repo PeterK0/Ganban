@@ -6,8 +6,9 @@ import { isMobilePlatform, isWebClient, isTauri, isDesktopOnline, getDaemonBaseU
 import { preferredShell } from "./lib/shell";
 import WebGate from "./components/WebGate";
 import StaleBuildBanner from "./components/StaleBuildBanner";
+import KeyboardLayer from "./components/keyboard/KeyboardLayer";
 import { daemonStatus } from "./lib/host";
-import { migrateWorkspaces, setLocalUrl } from "./lib/workspaces";
+import { bindWindowToWorkspace, migrateWorkspaces, setLocalUrl, windowWorkspace } from "./lib/workspaces";
 import { installErrorCapture } from "./lib/errorLog";
 import { installRestartFlushListener, installUnloadFlush } from "./lib/restartFlush";
 import { tabPane } from "./tabs/modules";
@@ -44,9 +45,14 @@ void installUnloadFlush();
 // tab, no install required.
 // Extra desktop windows boot the SAME app with a ?pane= query — a standalone
 // shell (one task, say) instead of the full App. localStorage is shared, so
-// the transport and theme are inherited without any handshake.
+// the theme and the workspace registry are inherited without any handshake.
 const paneParams = new URLSearchParams(window.location.search);
 const pane = paneParams.get('pane');
+// A task's or a pinned tab's window, and a second app window, talk to the workspace they were
+// opened for (the URL, else the one active as it opens), whatever another window makes active.
+// A second app window has its own switcher, which then moves only that window.
+const boundWs = windowWorkspace(paneParams);
+if (boundWs) bindWindowToWorkspace(boundWs);
 
 const shell = preferredShell();
 const Root = shell === 'touch' ? MobileApp : App;
@@ -110,13 +116,15 @@ void ensureLocalDaemonUrl().finally(() => {
       const TaskWindow = React.lazy(() => import('./windows/TaskWindow'));
       node = (
         <React.Suspense fallback={null}>
-          <TaskWindow projectId={projectId} taskId={taskId} />
+          <TaskWindow ws={paneParams.get('ws')} projectId={projectId} taskId={taskId} />
         </React.Suspense>
       );
     }
   }
   // MobileApp carries its own gate; the desktop shell in a browser needs one.
   if (isWebClient() && shell === 'desktop') node = <WebGate>{node}</WebGate>;
+  // Leap and the single-key shortcuts: one listener and one overlay per desktop window.
+  if (shell === 'desktop') node = <>{node}<KeyboardLayer /></>;
   // A web client's bundle comes from the host: tell it when the host has moved on.
   if (isWebClient()) node = <><StaleBuildBanner />{node}</>;
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(

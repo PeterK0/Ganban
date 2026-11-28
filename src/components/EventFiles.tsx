@@ -1,20 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
-import { deleteEventFile, getEventFiles } from '../lib/api';
-import {
-  canUploadFromDisk,
-  downloadEventFile,
-  hasDaemon,
-  listUploadFiles,
-  openEventFile,
-  uploadEventFile,
-  type DiskFile,
-} from '../lib/daemon';
+import { canUploadFromDisk, listUploadFiles, type DiskFile } from '../lib/daemon';
 import { filesFromDrop, filesFromInput } from '../lib/folderDrop';
 import { confirmDialog } from '../lib/confirm';
 import { useDataPulse } from '../lib/livePulse';
 import { fmtBytes, retryFailedUploads, useUploadSummary, useUploads } from '../lib/uploads';
 import type { EventAttachment } from '../types';
+import { useHostApi } from '../lib/hostApi';
 
 type Item = { file: File | DiskFile; relPath?: string };
 
@@ -32,6 +24,7 @@ interface Props {
  * event opens and downloads them.
  */
 export default function EventFiles({ eventId, eventTitle, onCount }: Props) {
+  const { hasDaemon, getEventFiles, uploadEventFile, deleteEventFile, openEventFile, downloadEventFile } = useHostApi();
   const group = `event:${eventId}`;
   const online = hasDaemon();
   const [files, setFiles] = useState<EventAttachment[]>([]);

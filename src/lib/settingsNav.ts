@@ -4,7 +4,7 @@
 export type SettingsSection =
   | 'design' | 'notifications' | 'profile' | 'plugins' | 'connections' | 'models' | 'personalities' | 'loadouts'
   | 'tools' | 'sync' | 'account' | 'profiles' | 'data' | 'automations' | 'updates' | 'feedback' | 'diagnostics'
-  | 'docs';
+  | 'docs' | 'keyboard';
 
 export const OPEN_SETTINGS = 'ganban:open-settings';
 

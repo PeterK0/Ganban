@@ -33,11 +33,12 @@ const task = (over = {}) => ({
 const t0 = task();
 const f0 = F.formFromTask(t0);
 eq(f0, { title: 'Photograph the pieces', description: 'Notes', status: 'To Do', priority: 'Medium', prefix: '',
-  cost: '12.5', currency: 'EUR', deadline: '2026-11-08', areaId: 3 }, 'seeds from the task');
+  cost: '12.5', currency: 'EUR', deadline: '2026-11-08', areaId: 3, repeat: '' }, 'seeds from the task');
 eq(F.isFormDirty(f0, t0), false, 'an unedited form is clean');
 eq(F.isFormDirty(f0, null), true, 'no base task counts as edited');
 for (const [k, v] of [['title', 'X'], ['description', 'Notes!'], ['status', 'Done'], ['priority', 'High'],
-  ['prefix', 'FEAT'], ['cost', '3'], ['currency', 'GBP'], ['deadline', '2026-12-01'], ['areaId', undefined]]) {
+  ['prefix', 'FEAT'], ['cost', '3'], ['currency', 'GBP'], ['deadline', '2026-12-01'], ['areaId', undefined],
+  ['repeat', '1|weeks|2026-12-01']]) {
   eq(F.isFormDirty({ ...f0, [k]: v }, t0), true, `an edit to ${k} is an edit`);
 }
 eq(F.isFormSavable({ ...f0, title: '  ' }), false, 'a blank title is not saved');
@@ -48,6 +49,20 @@ eq([u.description, u.prefix, u.title, u.cost, u.area_id], ['', '', 'Photograph t
 eq('pinned' in u, false, 'the pin has its own save');
 eq(Object.keys(u).sort().join(), [...F.FORM_FIELDS].sort().join(), 'FORM_FIELDS names what a form save writes');
 eq(F.formToUpdate({ ...f0, deadline: '' }).deadline, null, 'no deadline clears it');
+eq(F.formToUpdate({ ...f0, repeat: '' }).repeat, null, 'Never clears the rule');
+eq('repeat' in F.formToUpdate({ ...f0, repeat: '0|weeks|2026-12-01' }), false, 'a value that is not a rule clears nothing');
+eq(F.formToUpdate({ ...f0, repeat: '3|days|2026-12-01' }).repeat, { every: 3, unit: 'days', next: '2026-12-01' }, 'a rule is sent');
+{
+  const rt = task({ repeat_every: 2, repeat_unit: 'weeks', repeat_next: '2026-12-05' });
+  const rf = F.formFromTask(rt);
+  eq(rf.repeat, '2|weeks|2026-12-05', 'the rule seeds as one value');
+  eq('repeat' in F.keepHostRule(F.formToUpdate(rf), rf, rf), false, 'an unchanged rule stays out of the save');
+  const moved = { ...rf, repeat: '2|weeks|2026-12-12' };
+  eq(F.keepHostRule(F.formToUpdate(moved), rf, moved).repeat?.next, '2026-12-12', 'a changed one goes');
+  const p = F.applyForm(rt, { ...rf, repeat: '' });
+  eq([p.repeat_every, p.repeat_unit, p.repeat_next], [null, null, null], 'the pending copy reads cleared');
+  eq(F.isFormDirty(rf, rt), false, 'an untouched rule is not an edit');
+}
 
 // ----- the task as it will read once saved
 const edited = { ...f0, description: 'Notes, edited', title: 'New title' };

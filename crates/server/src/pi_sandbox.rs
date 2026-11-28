@@ -907,11 +907,10 @@ mod tests {
 #[cfg(all(test, target_os = "macos"))]
 mod live {
     use super::*;
-    use std::process::Command;
 
     fn sandboxed_sh(plan: &Plan, script: &str) -> std::process::Output {
         let profile = seatbelt_profile(plan);
-        Command::new("/usr/bin/sandbox-exec")
+        ganban_core::process::command("/usr/bin/sandbox-exec")
             .arg("-p")
             .arg(&profile)
             .arg("/bin/sh")

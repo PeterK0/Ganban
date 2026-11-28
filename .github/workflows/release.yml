@@ -36,12 +36,17 @@ on:
   # published. `only: linux` builds just the Linux desktop (AppImage, .deb, .rpm, and the Arch
   # package check), to test a branch on a Linux PC:
   #   gh workflow run release.yml --ref <branch> -f only=linux
+  # `only: mac` builds just the Mac app, signed and notarised when the APPLE_* secrets exist: the way
+  # to try Apple signing without publishing anything:
+  #   gh workflow run release.yml --ref <branch> -f only=mac
+  # `only: windows` builds just the Windows installers, to try a branch on a Windows PC:
+  #   gh workflow run release.yml --ref <branch> -f only=windows
   workflow_dispatch:
     inputs:
       only:
-        description: 'What to build: all, or linux alone (a test build of a branch)'
+        description: 'What to build: all, or linux, mac or windows alone (a test build of a branch)'
         type: choice
-        options: [all, linux]
+        options: [all, linux, mac, windows]
         default: all
 
 # The update channel, read by the frontend (import.meta.env) and by src-tauri (option_env!). The repo
@@ -75,7 +80,12 @@ jobs:
           mac='{"name":"macos-arm64","platform":"macos-latest","args":"--target aarch64-apple-darwin"}'
           linux='{"name":"linux","platform":"ubuntu-22.04","args":""}'
           windows='{"name":"windows","platform":"windows-latest","args":""}'
-          if [ "$ONLY" = linux ]; then echo "matrix=[$linux]"; else echo "matrix=[$mac,$linux,$windows]"; fi >> "$GITHUB_OUTPUT"
+          case "$ONLY" in
+            linux) echo "matrix=[$linux]" ;;
+            mac) echo "matrix=[$mac]" ;;
+            windows) echo "matrix=[$windows]" ;;
+            *) echo "matrix=[$mac,$linux,$windows]" ;;
+          esac >> "$GITHUB_OUTPUT"
 
       # Node that loads the patch-notes parser (src/lib/patchNotes.pure.ts) as it is.
       - name: Set up Node
@@ -370,7 +380,7 @@ jobs:
   # binary finds every library on Arch and that the package marks itself as pacman-updated.
   arch-package:
     needs: release
-    if: ${{ !cancelled() && !startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ !cancelled() && !startsWith(github.ref, 'refs/tags/') && inputs.only != 'mac' && inputs.only != 'windows' }}
     runs-on: ubuntu-latest
     container: archlinux:latest
     steps:
@@ -411,7 +421,7 @@ jobs:
   # ───────────────────────── Android ─────────────────────────
   android:
     needs: prepare
-    if: inputs.only != 'linux'
+    if: inputs.only != 'linux' && inputs.only != 'mac' && inputs.only != 'windows'
     permissions:
       contents: write
     runs-on: ubuntu-22.04
@@ -572,7 +582,7 @@ jobs:
   # ─────────────────────────── iOS ───────────────────────────
   # iOS isn't a supported platform yet: build it only when asked (Actions → Release → Run workflow).
   ios:
-    if: github.event_name == 'workflow_dispatch' && inputs.only != 'linux'
+    if: github.event_name == 'workflow_dispatch' && inputs.only != 'linux' && inputs.only != 'mac' && inputs.only != 'windows'
     continue-on-error: true
     permissions:
       contents: write

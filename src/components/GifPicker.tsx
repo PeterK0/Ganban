@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { GifsNotConfigured, searchGifs, type Gif } from "../lib/giphy";
+import { GifsNotConfigured, type Gif } from "../lib/giphy";
 import { Modal } from "./gilt";
+import { useHostApi } from '../lib/hostApi';
 
 /** A GIPHY search in a Gilt Modal (works on desktop + touch). Search runs through the
  * host's proxy — the owner saves ONE key in Settings → Plug-ins and every
@@ -10,6 +11,7 @@ import { Modal } from "./gilt";
  * picker is often rendered inside a comment <form>, so a default submit would
  * close the comment instead of searching. */
 export default function GifPicker({ onPick, onClose }: { onPick: (url: string) => void; onClose: () => void }) {
+  const { searchGifs } = useHostApi();
   const [q, setQ] = useState("");
   const [gifs, setGifs] = useState<Gif[]>([]);
   const [loading, setLoading] = useState(false);

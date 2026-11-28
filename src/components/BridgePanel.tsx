@@ -46,7 +46,7 @@ function fmtUptime(s: number): string {
 function HostHealth() {
   // Shared pollers: live tiles every 5 s while this is visible, the 8-hour
   // series once a minute (it's sampled every 30 s anyway).
-  const live = useHostStats(5000);
+  const live = useHostStats(5000, true);
   const history = useHostHistory();
   const stats: HostStats | null = live ? { ...live, history } : null;
   if (!stats) return null;

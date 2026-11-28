@@ -9,6 +9,82 @@ Apps that update from their host carry a build number as the patch version (`1.0
 
 ## [Unreleased]
 
+## [1.0.14] - 2026-11-28
+
+### Added
+
+- **Work without the mouse.** Turn on Settings › Keyboard (it is off by default). Press **f** and every button, tab,
+  row and field in view gets a small two-letter label named after it (Tasks = TA, Home = HO); type the label to
+  press that thing. With a dialog, a task or an event open, **f** labels only what is inside it and **f f** labels
+  the whole window. Labels never sit on each other or on a neighbouring button. No single key ever acts while you
+  type, and Esc leaves a field first.
+- **Single-key shortcuts, behind the same switch:** **g h**, **g p**, **g e**… go to a view; **j k d u**, **g g** and
+  **G** scroll; **/** searches; **n** makes a task; **t** starts or stops the timer on the open task; **[** and **]**
+  move between a project's tabs; **?** shows the list. Each can be changed in Settings › Keyboard, which also lists
+  the shortcuts the app already had. With a Cyrillic layout active the keys work by their position.
+- **Keys for tasks, behind the same switch:** with a task open beside a list, **Shift+J** opens the next task and
+  **Shift+K** the one before; **s t**, **s p**, **s d** and **s b** mark the open task To Do, In Progress, Done or
+  Blocked and save it.
+- **⌘/Ctrl+Enter saves the open task or event, and posts the comment you're writing.**
+- **Home and a project's Home have New task, New event and New area.** Each asks for the project first, and nothing
+  can be created without one. On Home filtered to one project, and on a project's own Home, the project is filled in.
+- **On the phone, the + on the home screen creates a task, an event, an area or a project.** The first three ask for
+  their project first.
+- **A task can repeat.** In a task's Repeat row, choose every N days, weeks, months or years and the day it next comes
+  back. When it's done it waits, marked "↻ back 5 Dec", and on that day the host sets it to To Do again and the bell
+  tells you, even with every app closed. It stays the same task, with its description, comments and files. The days
+  keep a fixed rhythm (every second Saturday), counted on the host's calendar; a task that isn't done on its day is
+  left as it is.
+- **PDF Studio: the section list follows the document.** As you scroll, the section you're reading is marked and kept
+  in view. A Follow switch turns that off when you want to look around and come back.
+- **PDF Studio: a search box over the PDF lists.** It filters by name as you type: any word order, any case, accents
+  ignored.
+- **PDF Studio: Section, Excerpt and Annex.** A section is numbered inside its chapter (1.1, 1.2). An excerpt is a
+  page or a few inside a chapter, saved as a file of its own without ending the chapter. An annex or appendix is
+  counted on its own (Annex A, B…), and a title starting with Annex or Appendix is recognised as one, so such a file
+  is now named `Annex-A_…` where it used to be `00_…`.
+- **PDF Studio: a section can start mid-page (½).** The section before it then ends on that same page, so the shared
+  page is in both files. Kinds and marks are kept in the structured PDF and come back when you reopen it.
+
+### Changed
+
+- **Search finds things.** It used to miss a word that sat past about the 35th letter of a name, a description or a
+  comment, which was most of them. It now finds words anywhere, in any order, forgives a typo, and finds a name from
+  a few of its letters ("shplst" finds Shopping list). A word from a task's name and a word from its description or
+  one of its comments find it together.
+- **Search results come in groups:** Tasks, Descriptions, Comments, Events and Projects, with the matching words
+  marked and a snippet around them. ↑ and ↓ move through them and Enter opens one; a comment opens its task with the
+  comment in view. Every connected workspace is searched. The phone's More › Search works the same way and now
+  searches comments too.
+- **Search no longer loads every task and comment when the app opens.** It asks the host as you type.
+- **The host monitor reads the GPU only while you're looking at it** (the Bridge's host health, the vitals popover),
+  so its GPU line has gaps where nobody looked. The chip in the top bar no longer starts a reading by itself.
+
+### Fixed
+
+- **A task opened from the search no longer covers the top bar or dims the whole window.** Its pane sits under the
+  bar, so the search, the workspace switcher and the window's controls stay in reach; Esc or a click beside it closes
+  it. A result that was deleted in the meantime says so.
+- **With several workspaces connected, a task, event or project is always read and saved on its own workspace.**
+  Opened from Home, the Bin or a task window while another workspace was the active one, it showed that workspace's
+  comments and files for the task with the same number, and Save, Delete and new comments changed that other task.
+  Such an item now opens on its own workspace (the switcher shows the change), and everything an open task, event or
+  project does (its comments, files, time, links and saves) goes to the workspace it came from, whatever is active.
+- **A task window, a pinned tab in its own window and a second app window keep to their own workspace.** They used
+  to follow the main window: after a switch there, their comments, files and saves went to the other workspace. A
+  second app window starts on the workspace it was opened in, and its switcher moves only that window.
+- **The Bin's "Delete forever" can no longer reach a task that isn't in the Bin.** The Bin's editor showed whatever
+  task was selected elsewhere in the app, and deleting there removed it for good.
+- **Windows: Ganban no longer starts `nvidia-smi` in the background or flashes console windows.** The app's built-in
+  host read the GPU several times a minute, whether or not anyone looked, and every program it started opened a
+  console window for a moment. On Windows the host monitor now shows no GPU figure, and every program starts without
+  a window.
+- **Sync: an edit made on this device that hasn't synced yet is no longer overwritten by the host's change without a
+  conflict to review.** Whether the local row had changed was decided from timestamps, which could miss an edit made
+  in the same millisecond or on a device whose clock ran behind.
+- **PDF Studio: after Edit structure, the page box shows the page you're on.** It used to say 1 until the next
+  scroll, so claiming a section's start could take page 1 by mistake.
+
 ## [1.0.13] - 2026-11-19
 
 ### Fixed

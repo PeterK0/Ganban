@@ -1,6 +1,6 @@
 [package]
 name = "ganban-core"
-version = "1.0.13"
+version = "1.0.14"
 license = "AGPL-3.0-only"
 edition = "2021"
 description = "Shared data layer and business logic for Ganban (desktop app + daemon)"
@@ -31,3 +31,5 @@ calamine = "0.38"
 encoding_rs = "0.8"
 # Only to read an XLSX's declared unpacked size before calamine opens it (calamine's own zip).
 zip = { version = "9", default-features = false }
+# The search folds accents away (NFD, then drop the marks). Already in Cargo.lock (through stringprep).
+unicode-normalization = "0.1"

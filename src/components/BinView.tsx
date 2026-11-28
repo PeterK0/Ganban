@@ -1,9 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { confirmDialog } from '../lib/confirm';
 import ScrollArea from './ScrollArea';
 import { TabIcon, type TabIconName } from './icons/TabIcon';
 import { getContacts, restoreContact, permanentlyDeleteContact } from '../lib/api';
-import { getWorkspace, listWorkspaces, LOCAL_ID } from '../lib/workspaces';
+import { getActiveWorkspaceId, getWorkspace, listWorkspaces, onWorkspaceSwitch, setActiveWorkspace, LOCAL_ID } from '../lib/workspaces';
 import {
   wsGetTasks, wsGetEvents,
   wsRestoreTask, wsPermanentlyDeleteTask,
@@ -42,6 +42,29 @@ export default function BinView() {
   const wsOf = (item: { workspaceId?: string }) => getWorkspace(item.workspaceId ?? LOCAL_ID);
   const evKey = (e: Event) => `${e.workspaceId ?? LOCAL_ID}:${e.id}`;
   const tkKey = (t: Task) => `${t.workspaceId ?? LOCAL_ID}:${t.id}`;
+  // The selection is app-wide (Project > Tasks sets it too): only a task that is in the Bin
+  // shows here, so "Delete forever" can never reach a live task.
+  // An untagged selection (Project > Tasks') matches nothing here: its workspace is unknown.
+  const binTask = (selectedTask?.workspaceId && deletedTasks.find((t) => tkKey(t) === tkKey(selectedTask))) || null;
+  // Another workspace made active elsewhere (the top bar): the open item's editor would read
+  // and write that host, so it closes (its save on close goes to its own host).
+  const openRef = useRef({ binTask, selectedEvent });
+  openRef.current = { binTask, selectedEvent };
+  useEffect(
+    () =>
+      onWorkspaceSwitch((_from, to) => {
+        const { binTask: t, selectedEvent: e } = openRef.current;
+        if (t && (t.workspaceId ?? LOCAL_ID) !== to) selectTask(null);
+        if (e && (e.workspaceId ?? LOCAL_ID) !== to) setSelectedEvent(null);
+      }),
+    [selectTask]
+  );
+  /** The editor below reads and writes through the active host: an item opens on its own. */
+  const openOnItsHost = (item: { workspaceId?: string }, show: () => void) => {
+    const ws = item.workspaceId ?? LOCAL_ID;
+    if (ws !== getActiveWorkspaceId()) setActiveWorkspace(ws);
+    show();
+  };
 
   useEffect(() => {
     loadDeleted();
@@ -112,8 +135,8 @@ export default function BinView() {
   };
 
   const handleTaskDelete = async () => {
-    if (!selectedTask) return;
-    await handlePermanentDeleteTask(selectedTask);
+    if (!binTask) return;
+    await handlePermanentDeleteTask(binTask);
   };
 
   // Event handlers — routed to the event's own host (K2).
@@ -321,7 +344,8 @@ export default function BinView() {
                 {deletedTasks.map((task) => (
                   <div
                     key={tkKey(task)}
-                    onClick={() => selectTask(task)}
+                    onClick={() => openOnItsHost(task, () => selectTask(task))}
+                    data-leap={task.title}
                     className={`${CARD} cursor-pointer ${
                       selectedTask && tkKey(selectedTask) === tkKey(task) ? '!border-gold' : 'hover:border-gold/55'
                     }`}
@@ -388,7 +412,8 @@ export default function BinView() {
                 {deletedEvents.map((event) => (
                   <div
                     key={evKey(event)}
-                    onClick={() => setSelectedEvent(event)}
+                    onClick={() => openOnItsHost(event, () => setSelectedEvent(event))}
+                    data-leap={event.title}
                     className={`${CARD} cursor-pointer ${
                       selectedEvent && evKey(selectedEvent) === evKey(event) ? '!border-gold' : 'hover:border-gold/55'
                     }`}
@@ -460,6 +485,7 @@ export default function BinView() {
                     <div
                       key={contact.id}
                       onClick={() => setSelectedContact(contact)}
+                      data-leap={contact.full_name}
                       className={`${CARD} cursor-pointer ${
                         selectedContact?.id === contact.id ? '!border-gold' : 'hover:border-gold/55'
                       }`}
@@ -565,9 +591,9 @@ export default function BinView() {
 
       {/* Editor Panel — only for editable bin items (projects use inline actions) */}
       {activeTab === 'tasks' ? (
-        <TaskEditor task={selectedTask} onSave={handleTaskSave} onDelete={handleTaskDelete} />
+        <TaskEditor key={binTask?.workspaceId ?? ''} task={binTask} onSave={handleTaskSave} onDelete={handleTaskDelete} />
       ) : activeTab === 'events' ? (
-        <EventEditor event={selectedEvent} onSave={handleEventSave} onDelete={handleEventDelete} />
+        <EventEditor key={selectedEvent?.workspaceId ?? ''} event={selectedEvent} onSave={handleEventSave} onDelete={handleEventDelete} />
       ) : activeTab === 'contacts' ? (
         <ContactEditor contact={selectedContact} onSave={handleContactSave} onDelete={handleContactDelete} onClose={() => setSelectedContact(null)} />
       ) : null}

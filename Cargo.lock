@@ -1633,7 +1633,7 @@ dependencies = [
 
 [[package]]
 name = "ganban-core"
-version = "1.0.13"
+version = "1.0.14"
 dependencies = [
  "calamine",
  "chrono",
@@ -1646,12 +1646,13 @@ dependencies = [
  "sqlx",
  "thiserror 1.0.69",
  "tokio",
+ "unicode-normalization",
  "zip 9.3.0",
 ]
 
 [[package]]
 name = "ganban-server"
-version = "1.0.13"
+version = "1.0.14"
 dependencies = [
  "argon2",
  "async-imap",
@@ -1687,7 +1688,7 @@ dependencies = [
 
 [[package]]
 name = "gansty"
-version = "1.0.13"
+version = "1.0.14"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -5485,7 +5486,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-apk-updater"
-version = "1.0.13"
+version = "1.0.14"
 dependencies = [
  "tauri",
  "tauri-plugin",

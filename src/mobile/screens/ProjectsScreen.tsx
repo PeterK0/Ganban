@@ -1,4 +1,5 @@
 import { useState } from "react";
+import RepeatMark from "../../components/RepeatMark";
 import type { Task } from "../../types";
 import { getAreas, getProjectEvents, getProjectStats, getProjects, getTasks } from "../../lib/api";
 import { useNav } from "../nav";
@@ -15,6 +16,7 @@ import {
 import { StatusMark } from "../../components/comments/TaskTagPicker";
 import { projectColorClass, projectInitial } from "../../lib/projectColor";
 import ProjectForm from "../forms/ProjectForm";
+import NewFromHome from "../forms/NewInProject";
 import AskDonna from "./AskDonna";
 import ProjectDetailScreen from "./ProjectDetailScreen";
 import TaskDetailScreen from "./TaskDetailScreen";
@@ -28,6 +30,8 @@ interface Summary {
 export default function ProjectsScreen() {
   const nav = useNav();
   const [creating, setCreating] = useState(false);
+  // The "+" menu: a new task, event, area (each in a project) or project.
+  const [newMenu, setNewMenu] = useState(false);
   const [expanded, setExpanded] = useState<number | null>(null);
 
   const { data, loading, error, reload } = useAsync(async () => {
@@ -70,7 +74,7 @@ export default function ProjectsScreen() {
       {loading && !data ? (
         <Spinner />
       ) : projects.length === 0 ? (
-        <EmptyState text="No projects yet. Tap + to create one." />
+        <EmptyState text="No projects yet. Tap + to create one: every task lives in a project." />
       ) : (
         <div className="pb-24">
           {data && <Dashboard projects={projects.length} totals={data.totals} upcoming={data.upcomingEvents} />}
@@ -120,7 +124,15 @@ export default function ProjectsScreen() {
           </div>
         </div>
       )}
-      <Fab onClick={() => setCreating(true)} label="New project" />
+      <Fab onClick={() => setNewMenu(true)} label="New" />
+      {newMenu && (
+        <NewFromHome
+          projects={data?.projects ?? []}
+          onClose={() => setNewMenu(false)}
+          onNewProject={() => setCreating(true)}
+          onChanged={reload}
+        />
+      )}
       {creating && (
         <ProjectForm
           onClose={() => setCreating(false)}
@@ -238,6 +250,7 @@ function ProjectTree({ projectId, onOpenTask }: { projectId: number; onOpenTask:
               >
                 <StatusMark status={t.status} size={12} />
                 <span className="flex-1 truncate text-sm text-text">{t.title}</span>
+                <RepeatMark task={t} className="shrink-0" />
                 {t.deadline && (
                   <span className="text-xs gm-mut tabular-nums">
                     {new Date(t.deadline).toLocaleDateString(undefined, { month: "short", day: "numeric" })}

@@ -119,6 +119,7 @@ export default function TaskCard({ task, onClick, onStatusChange, areas = [], pr
   return (
     <div
       onClick={onClick}
+      data-leap={task.title}
       onDoubleClick={handleDoubleClick}
       className={`bg-surface-0 p-4 rounded-lg border-2 hover:shadow-md transition-all cursor-pointer relative ${
         isActive ? 'border-success shadow-lg ring-2 ring-success/30' : isSelected ? 'border-primary shadow-lg' : 'border-surface-2'

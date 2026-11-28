@@ -16,6 +16,10 @@ export interface DetailStackOptions {
   scope?: string;
   /** A back/forward wants the pane shown (true, with what it reopened) or hidden (false). */
   onShow?: (show: boolean, target?: DetailTarget) => void;
+  /** Called just before the pane shows `target` (an open, its own back/forward, an app
+   * back/forward), while the old one still shows (useHostBoundPane). `false` refuses it:
+   * the pane doesn't show it (an app back/forward that lands on it closes the pane). */
+  beforeShow?: (target: DetailTarget) => boolean | void;
 }
 
 /** A browser-like history stack for the right-hand pane: open() pushes (and
@@ -26,12 +30,14 @@ export interface DetailStackOptions {
  * (store/navHistory): a person's open() is a new place, the pane's own
  * back/forward amends the current one, and an app back/forward that lands on
  * this pane reopens its target. */
-export function useDetailStack({ scope, onShow }: DetailStackOptions = {}) {
+export function useDetailStack({ scope, onShow, beforeShow }: DetailStackOptions = {}) {
   const [state, setState] = useState<{ stack: DetailTarget[]; index: number }>({ stack: [], index: -1 });
   const stateRef = useRef(state);
   stateRef.current = state;
   const onShowRef = useRef(onShow);
   onShowRef.current = onShow;
+  const beforeShowRef = useRef(beforeShow);
+  beforeShowRef.current = beforeShow;
 
   const report = useCallback(
     (target: DetailTarget | null, record: 'push' | 'amend') => {
@@ -42,17 +48,19 @@ export function useDetailStack({ scope, onShow }: DetailStackOptions = {}) {
     [scope]
   );
 
-  const openRaw = useCallback((target: DetailTarget) => {
+  const openRaw = useCallback((target: DetailTarget): boolean => {
+    if (beforeShowRef.current?.(target) === false) return false;
     setState((s) => {
       const stack = [...s.stack.slice(0, s.index + 1), target]; // truncate forward history, push
       return { stack, index: stack.length - 1 };
     });
+    return true;
   }, []);
   /** Show `target`. `record: 'amend'` for opens nobody clicked (an auto-open),
    * 'none' to leave the history alone. */
   const open = useCallback(
     (target: DetailTarget, opts?: { record?: 'push' | 'amend' | 'none' }) => {
-      openRaw(target);
+      if (!openRaw(target)) return;
       const record = opts?.record ?? 'push';
       if (record !== 'none') report(target, record);
     },
@@ -95,6 +103,7 @@ export function useDetailStack({ scope, onShow }: DetailStackOptions = {}) {
       const s = stateRef.current;
       const index = Math.max(0, Math.min(s.stack.length - 1, s.index + by));
       if (index === s.index || index < 0) return;
+      if (beforeShowRef.current?.(s.stack[index]) === false) return;
       setState({ ...s, index });
       report(s.stack[index], 'amend');
     },
@@ -115,9 +124,11 @@ export function useDetailStack({ scope, onShow }: DetailStackOptions = {}) {
     if (!r) return;
     consumeRestore(scope);
     const pane = r.entry.pane;
-    if (pane?.scope === scope) {
-      openRaw(pane.target);
+    if (pane?.scope === scope && openRaw(pane.target)) {
       onShowRef.current?.(true, pane.target);
+    } else if (pane?.scope === scope) {
+      setState({ stack: [], index: -1 });
+      onShowRef.current?.(false);
     } else if (scope === 'search') {
       setState({ stack: [], index: -1 }); // the search drawer floats over every view
     } else if (!pane) {

@@ -23,7 +23,7 @@ const eq = (got, want, m) => {
 
 const form = (over = {}) => ({
   title: 'Photograph the pieces', description: 'Notes', status: 'To Do', priority: 'Medium', prefix: '',
-  cost: '12.5', currency: 'EUR', deadline: '2026-11-08', areaId: 3, ...over,
+  cost: '12.5', currency: 'EUR', deadline: '2026-11-08', areaId: 3, repeat: '', ...over,
 });
 const task = (over = {}) => ({
   id: 7, project_id: 2, title: 'Photograph the pieces', description: 'Notes', status: 'To Do', priority: 'Medium',
@@ -145,6 +145,38 @@ eq(C.conflictTask({ code: 'OTHER', current: { id: 7 } }), null, 'another code is
   eq(C.readDraft(t, s), null, 'dropped');
   m.set('ganban.taskDraft.w1:2:7', '{not json');
   eq(C.readDraft(t, s), null, 'a broken draft is ignored');
+}
+
+// ----- the repeat rule (lib/repeat.pure.ts): one field, and the host's own moves aren't undone
+eq(C.resolveConflict(base, form({ repeat: '2|weeks|2026-12-05' }), form({ repeat: '1|months|2026-12-01' })),
+  { kind: 'conflict', form: form({ repeat: '2|weeks|2026-12-05' }), fields: ['repeat'] }, 'a rule changed in two places is a conflict');
+eq(C.resolveConflict(base, form({ title: 'A' }), form({ repeat: '1|weeks|2026-12-05' })),
+  { kind: 'resave', form: form({ title: 'A', repeat: '1|weeks|2026-12-05' }), changed: ['title'] }, 'a rule set elsewhere is kept');
+eq(C.FIELD_LABELS.repeat, 'Repeat', 'the notice names it');
+{
+  // The host moved the day on (and brought the task back) after the editor read it.
+  const t = task({ status: 'Done', repeat_every: 1, repeat_unit: 'weeks', repeat_next: '2026-11-21' });
+  const h = host(t);
+  h.edit({ status: 'To Do', repeat_next: '2026-11-28' });
+  const mine = { ...form({ title: 'Mine', status: 'Done' }), repeat: '1|weeks|2026-11-21' };
+  const saved = await C.saveFormChecked(t, mine, h.send);
+  eq('repeat' in h.sent[0].input, false, 'an unchanged rule is not sent');
+  eq(saved.repeat_next, '2026-11-28', "the host's next day stands");
+}
+{
+  const t = task();
+  const h = host(t);
+  await C.saveFormChecked(t, form({ repeat: '2|weeks|2026-12-05' }), h.send);
+  eq(h.sent[0].input.repeat, { every: 2, unit: 'weeks', next: '2026-12-05' }, 'a new rule is sent');
+  const t2 = task({ repeat_every: 2, repeat_unit: 'weeks', repeat_next: '2026-12-05' });
+  const h2 = host(t2);
+  await C.saveFormChecked(t2, form({ repeat: '' }), h2.send);
+  eq(h2.sent[0].input.repeat, null, 'Never clears it');
+  const h3 = host(t2);
+  const draft = form();
+  delete draft.repeat; // kept on the device before rules existed
+  await C.saveFormChecked(t2, draft, h3.send);
+  eq('repeat' in h3.sent[0].input, false, 'an old draft leaves the rule alone');
 }
 
 console.log(`${pass} passed, ${fail} failed`);

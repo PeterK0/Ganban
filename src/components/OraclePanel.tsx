@@ -590,7 +590,8 @@ export default function OraclePanel() {
   }
 
   return (
-    <div className="h-full flex bg-mantle text-text min-h-0 overflow-x-clip">
+    // data-own-enter: Cmd/Ctrl+Enter here runs the protocol, not "save the open editor" (components/keyboard).
+    <div className="h-full flex bg-mantle text-text min-h-0 overflow-x-clip" data-own-enter>
       {/* LEFT: automations list */}
       <div className={`${ASSISTANT_TREE_W} shrink-0 border-r border-gilt-b bg-crust flex flex-col min-h-0`}>
         <div className="px-3 py-1.5 border-b border-gilt-b flex items-center justify-between">
@@ -787,6 +788,9 @@ export default function OraclePanel() {
             {/* canvas */}
             <div
               ref={viewRef}
+              // Leap doesn't label the canvas's insides, and the canvas keeps its own keys (components/keyboard).
+              data-leap-skip
+              data-own-keys
               className="flex-1 min-h-0 overflow-auto relative"
               style={{
                 background: 'var(--color-surface-0)',

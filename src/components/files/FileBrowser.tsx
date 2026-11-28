@@ -1,30 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { openPathHere } from '../../lib/systemOpen';
-import {
-  createFileFolder,
-  deleteFileFolder,
-  getStorageLocation,
-  listFileFolders,
-  moveFilesTo,
-  renameFile,
-  renameFileFolder,
-  setFileAiIncluded,
-  excludeProjectFilesFromAi,
-  type FolderScope,
-  type StorageLocation,
-} from '../../lib/api';
-import {
-  daemonFetchBlob,
-  deleteProjectFile,
-  deleteSharedAttachment,
-  downloadProjectFile,
-  downloadSharedFile,
-  isMobilePlatform,
-  isTauri,
-  openProjectFile,
-  openSharedFile,
-  servingFromThisMachine,
-} from '../../lib/daemon';
+import type { FolderScope, StorageLocation } from '../../lib/api';
+import { isMobilePlatform, isTauri } from '../../lib/daemon';
 import { confirmDialog } from '../../lib/confirm';
 import { AI_FILE_TOO_LARGE, hostErrorCode } from '../../lib/hostError.pure';
 import { hasFilePaths } from '../../lib/shell';
@@ -36,6 +13,7 @@ import ScrollArea from '../ScrollArea';
 import { Modal, ResizablePane } from '../gilt';
 import { useKnowledgeEngine } from '../KnowledgeEngine';
 import { CATEGORIES, categoryOf, extOf, fmtDate, fmtSize, iconFor, isDrawable, type FileCategory } from './fileKinds';
+import { useHostApi } from '../../lib/hostApi';
 
 // The Files browser shared by Project › Files and a task's Files tab (side pane and
 // full view), modelled on Atlas › Files: folders with a breadcrumb, list and grid
@@ -149,6 +127,7 @@ function taskSegments(entries: FileEntry[]): Map<number, string> {
 
 /** A lazily drawn image thumbnail (grid cards), from the download route. */
 function Thumb({ entry, className }: { entry: FileEntry; className?: string }) {
+  const { daemonFetchBlob } = useHostApi();
   const ref = useRef<HTMLDivElement>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [seen, setSeen] = useState(false);
@@ -204,6 +183,7 @@ export default function FileBrowser({
   flow,
   dragOver,
 }: Props) {
+  const { listFileFolders, daemonFetchBlob, downloadProjectFile, downloadSharedFile, openProjectFile, openSharedFile, renameFileFolder, renameFile, createFileFolder, deleteFileFolder, moveFilesTo, deleteProjectFile, deleteSharedAttachment, setFileAiIncluded, excludeProjectFilesFromAi } = useHostApi();
   const taskMode = taskId != null;
   const { members, canManage } = useProjectRole(projectId);
   const [cwd, setCwd] = useState<string[]>([]);
@@ -1449,6 +1429,7 @@ function DetailsBody({
 
 /** Where the host keeps this project's file bytes: reveal it here, or show the path on the host. */
 function StorageFolderModal({ projectId, onClose }: { projectId: number; onClose: () => void }) {
+  const { getStorageLocation, servingFromThisMachine } = useHostApi();
   const [loc, setLoc] = useState<StorageLocation | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);

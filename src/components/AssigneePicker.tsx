@@ -8,8 +8,8 @@
 // refuses such contacts anyway, so the picker never offers them.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { getContacts } from '../lib/api';
 import type { Contact, ProjectMemberOverview } from '../types';
+import { useHostApi } from '../lib/hostApi';
 
 type Option =
   | { kind: 'user'; id: number; label: string; sub?: string }
@@ -34,6 +34,7 @@ function parseList(json?: string): string[] {
 }
 
 export default function AssigneePicker({ members, excludeKeys, onPickUser, onPickContact }: Props) {
+  const { getContacts } = useHostApi();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [contacts, setContacts] = useState<Contact[] | null>(null); // null = not loaded yet

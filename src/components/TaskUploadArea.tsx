@@ -1,9 +1,10 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
-import { getProjectStorage, setProjectQuota } from '../lib/api';
-import { canUploadFromDisk, listUploadFiles, uploadTaskFile, type DiskFile } from '../lib/daemon';
+import { getActiveWorkspaceId } from '../lib/workspaces';
+import { canUploadFromDisk, listUploadFiles, type DiskFile } from '../lib/daemon';
 import { filesFromDrop, filesFromInput } from '../lib/folderDrop';
 import { fmtBytes, isActive, retryFailedUploads, useUploadSummary, useUploads } from '../lib/uploads';
+import { useHostApi, useHostWorkspace } from '../lib/hostApi';
 
 type Item = { file: File | DiskFile; relPath?: string };
 
@@ -43,6 +44,9 @@ const TaskUploadArea = forwardRef<TaskUploadHandle, Props>(function TaskUploadAr
   { taskId, projectId, taskTitle, canManage, enabled = true, onUploaded, buttons = true, children },
   ref,
 ) {
+  const { getProjectStorage, uploadTaskFile, setProjectQuota } = useHostApi();
+  // Inside an editor bound to its task's host (HostScope), every call goes there anyway.
+  const bound = useHostWorkspace() !== null;
   const group = `task:${taskId}`;
   const fromDisk = enabled && canUploadFromDisk();
   const [dragOver, setDragOver] = useState(false);
@@ -78,8 +82,15 @@ const TaskUploadArea = forwardRef<TaskUploadHandle, Props>(function TaskUploadAr
       return;
     }
     const total = items.reduce((n, i) => n + i.file.size, 0);
+    // The uploads start after the quota check: unbound, if the active workspace changed
+    // meanwhile, they would reach another host's task with the same id.
+    const host = getActiveWorkspaceId();
     {
       const s = await getProjectStorage(projectId).catch(() => null);
+      if (!bound && getActiveWorkspaceId() !== host) {
+        setError('Not uploaded: the workspace changed. Open the task again and drop the files once more.');
+        return;
+      }
       if (s) {
         // Bytes still on their way from an earlier drop count as used.
         const pending = useUploads

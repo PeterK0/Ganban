@@ -161,12 +161,16 @@ async fn the_replica_backfill_marks_nothing_dirty() {
         .await
         .unwrap()
         .last_insert_rowid();
-    // Back to a database from before the column, with everything already pushed.
-    sqlx::query("DROP TRIGGER trg_file_attachments_cap_upd").execute(&db).await.unwrap();
+    // Back to a database from before the column, with everything already pushed. One connection
+    // for all of it: SQLite answers "trigger already exists" from a connection's own cached
+    // schema, so a CREATE on a second pooled connection can be refused for a trigger the first
+    // one has just dropped.
+    let mut conn = db.acquire().await.unwrap();
+    sqlx::query("DROP TRIGGER trg_file_attachments_cap_upd").execute(&mut *conn).await.unwrap();
     for table in ["file_attachments", "project_files"] {
-        sqlx::query(&format!("ALTER TABLE {table} DROP COLUMN ai_included")).execute(&db).await.unwrap();
+        sqlx::query(&format!("ALTER TABLE {table} DROP COLUMN ai_included")).execute(&mut *conn).await.unwrap();
     }
-    sqlx::query("DELETE FROM sync_state").execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM sync_state").execute(&mut *conn).await.unwrap();
     // An old-style capture trigger (its snapshot predates the column) watches the backfill.
     sqlx::query(
         "CREATE TRIGGER trg_file_attachments_cap_upd AFTER UPDATE ON file_attachments \
@@ -174,9 +178,10 @@ async fn the_replica_backfill_marks_nothing_dirty() {
          BEGIN INSERT INTO sync_state(entity_type,row_id,dirty) VALUES('file_attachments', NEW.rowid, 1) \
          ON CONFLICT(entity_type,row_id) DO UPDATE SET dirty=1; END",
     )
-    .execute(&db)
+    .execute(&mut *conn)
     .await
     .unwrap();
+    drop(conn);
     db.close().await;
 
     let db = init_db_role(&path, Role::Replica).await.unwrap();

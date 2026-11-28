@@ -1,25 +1,20 @@
 // A pinned tab in its own OS window (the pin's "Open in new window"). Booted by main.tsx
 // for ?pane=tab&ws=..&project=..&tab=..[&sub=..]: the project page alone, opened at that
-// tab. Transport comes from the shared localStorage like every extra window; the main
-// window made the pin's workspace the active one before opening this.
+// tab. main.tsx binds the window to the pin's workspace before the first render: every call
+// it makes goes to that host, whatever another window makes active.
 
 import { useEffect, useState } from 'react';
 import ThemeProvider from '../components/ThemeProvider';
 import ProjectView from '../components/ProjectView';
 import { isWebClient } from '../lib/daemon';
-import { getActiveWorkspaceId, getWorkspace } from '../lib/workspaces';
+import { getWorkspace } from '../lib/workspaces';
 import { wsGetProjects } from '../lib/workspaceData';
 import { useAppStore } from '../store/appStore';
 import { applySubView, labelOf, usePins } from '../store/pins';
 import { useTitleBarInset } from '../lib/titleBar';
 
-const ACTIVE_KEY = 'ganban-active-workspace';
-
 export default function PinnedTabWindow({ ws, projectId, tab, sub }: { ws: string; projectId: number; tab: string; sub: string | null }) {
   const [state, setState] = useState<'loading' | 'ready' | 'missing'>('loading');
-  // Another window switched the shared transport to another workspace: this window would
-  // be talking to the wrong host.
-  const [elsewhere, setElsewhere] = useState(false);
   const catalog = usePins((s) => s.catalog);
   const titleInset = useTitleBarInset();
 
@@ -41,11 +36,6 @@ export default function PinnedTabWindow({ ws, projectId, tab, sub }: { ws: strin
         setState('ready');
       })
       .catch(() => setState('missing'));
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === ACTIVE_KEY || e.key === null) setElsewhere(getActiveWorkspaceId() !== ws);
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
   }, [ws, projectId, tab, sub]);
 
   const project = useAppStore((s) => s.selectedProject);
@@ -74,13 +64,7 @@ export default function PinnedTabWindow({ ws, projectId, tab, sub }: { ws: strin
             {project?.name ?? ''}
           </div>
         )}
-        {elsewhere ? (
-          <div className="flex-1 grid place-items-center p-8">
-            <p className="max-w-sm text-center text-sm text-subtext-0">
-              Another window switched to a project on a different host. Close this window and open the pin again.
-            </p>
-          </div>
-        ) : state === 'missing' ? (
+        {state === 'missing' ? (
           <div className="flex-1 grid place-items-center p-8">
             <p className="text-sm text-subtext-0">This project isn't available (deleted, or its host can't be reached).</p>
           </div>

@@ -8,12 +8,14 @@
 // The consumers (App sidebar/counts, HomeBoard, SearchBar) render in the
 // desktop shell — which now also runs in a plain browser, where there is no
 // Tauri `invoke` and the "local" workspace IS the host serving the page.
-import { invokeLocal } from './api';
-import { invokeOnHost, isWebClient, getDeviceToken } from './daemon';
+import { invokeLocal, reportLocalWrite } from './api';
+import { invokeOnHost, getOnHost, isWebClient, getDeviceToken, type MeResponse } from './daemon';
 import { LOCAL_ID, type Workspace } from './workspaces';
 import type { HostPin } from './pinnedTabs.pure';
 import type { AgentWorkRow } from './agentWork.pure';
-import type { Project, Task, Area, Event, ProjectStats, Comment, CommentBoard, CreateCommentInput, CreateTaskInput, MyAssignment, User, TimeEntry } from '../types';
+import type { HostAccess } from './newItem.pure';
+import { tagWorkspace, type SearchResults } from './search.pure';
+import type { Project, Task, Area, Event, ProjectStats, Comment, CommentBoard, CreateAreaInput, CreateCommentInput, CreateEventInput, CreateTaskInput, MyAssignment, User, TimeEntry } from '../types';
 
 async function call<T>(ws: Workspace, command: string, args?: Record<string, unknown>): Promise<T> {
   if (ws.id === LOCAL_ID) {
@@ -32,8 +34,16 @@ export const wsGetProjects = async (ws: Workspace): Promise<Project[]> =>
 export const wsGetTasks = async (ws: Workspace, projectId: number, archived = false): Promise<Task[]> =>
   (await call<Task[]>(ws, 'get_tasks', { projectId, archived })).map((t) => ({ ...t, workspaceId: ws.id }));
 
-export const wsCreateTask = async (ws: Workspace, input: CreateTaskInput): Promise<Task> =>
-  ({ ...(await call<Task>(ws, 'create_task', { input })), workspaceId: ws.id });
+/** A write on this desktop's own database tells the other views (a host write pulses itself). */
+const pulseLocal = (ws: Workspace, command: string) => {
+  if (ws.id === LOCAL_ID && !isWebClient()) reportLocalWrite(command, ws.url);
+};
+
+export const wsCreateTask = async (ws: Workspace, input: CreateTaskInput): Promise<Task> => {
+  const task = await call<Task>(ws, 'create_task', { input });
+  pulseLocal(ws, 'create_task');
+  return { ...task, workspaceId: ws.id };
+};
 
 export const wsGetAreas = (ws: Workspace, projectId: number): Promise<Area[]> =>
   call<Area[]>(ws, 'get_areas', { projectId });
@@ -41,8 +51,16 @@ export const wsGetAreas = (ws: Workspace, projectId: number): Promise<Area[]> =>
 export const wsGetEvents = async (ws: Workspace, archived = false): Promise<Event[]> =>
   (await call<Event[]>(ws, 'get_events', { startDate: undefined, endDate: undefined, archived })).map((e) => ({ ...e, workspaceId: ws.id }));
 
+/** One event, as its host has it now. */
+export const wsGetEvent = async (ws: Workspace, eventId: number): Promise<Event> =>
+  ({ ...(await call<Event>(ws, 'get_event', { eventId })), workspaceId: ws.id });
+
 export const wsGetProjectStats = (ws: Workspace, projectId: number): Promise<ProjectStats> =>
   call<ProjectStats>(ws, 'get_project_stats', { projectId });
+
+/** The search on this workspace, its tasks, events and projects tagged with it. */
+export const wsSearch = async (ws: Workspace, query: string, limit?: number): Promise<SearchResults> =>
+  tagWorkspace(await call<SearchResults>(ws, 'get_search_results', { query, limit }), ws.id);
 
 export const wsGetTaskComments = (ws: Workspace, taskId: number): Promise<Comment[]> =>
   call<Comment[]>(ws, 'get_task_comments', { taskId });
@@ -81,6 +99,39 @@ export const wsMyAssignments = async (ws: Workspace): Promise<MyAssignment[]> =>
 };
 
 // --- mutations (explicit handle = no global divert; replaces runInWorkspace) ---
+
+/** Who I am on this workspace's host and my role in each of its projects (Home's "New" form
+ * offers only the projects I may create in). This desktop's own database answers in-process,
+ * as its owner; a host that doesn't answer leaves the roles unknown and the host decides. */
+export const wsGetAccess = async (ws: Workspace): Promise<HostAccess> => {
+  if (ws.id === LOCAL_ID && !isWebClient()) return { owner: true, roles: null };
+  try {
+    const me =
+      ws.id === LOCAL_ID
+        ? await getOnHost<MeResponse>(window.location.origin, getDeviceToken(), '/me')
+        : await getOnHost<MeResponse>(ws.url ?? '', ws.token, '/me');
+    return {
+      owner: !!me.user?.is_owner,
+      roles: Object.fromEntries((me.memberships ?? []).map((m) => [m.project_id, m.role])),
+    };
+  } catch {
+    return { owner: false, roles: null };
+  }
+};
+
+/** A new event, linked to its project in the same call (the host checks both rules). */
+export const wsCreateEvent = async (ws: Workspace, input: CreateEventInput, projectId: number): Promise<Event> => {
+  const event = await call<Event>(ws, 'create_event', { input, projectId });
+  pulseLocal(ws, 'create_event');
+  return { ...event, workspaceId: ws.id };
+};
+
+export const wsCreateArea = async (ws: Workspace, input: CreateAreaInput): Promise<Area> => {
+  const area = await call<Area>(ws, 'create_area', { input });
+  pulseLocal(ws, 'create_area');
+  return area;
+};
+
 export const wsToggleProjectPin = (ws: Workspace, projectId: number, pinned: boolean): Promise<Project> =>
   call<Project>(ws, 'update_project', { projectId, input: { pinned } });
 

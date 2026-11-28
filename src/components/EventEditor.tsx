@@ -1,25 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
-import {
-  updateEvent as updateEventApi,
-} from '../lib/api';
+import { hostApi, HostScope } from '../lib/hostApi';
 import RepeatControl from './RepeatControl';
-import {
-  deleteEvent,
-  getEventTasks,
-  linkEventToTask,
-  unlinkEventFromTask,
-  getEventProjects,
-  linkEventToProject,
-  unlinkEventFromProject,
-  getTasks,
-  setEventDone,
-  getEvent,
-} from '../lib/api';
 import { onBeforeRestart } from '../lib/restartFlush';
 import { inflightSaves } from '../lib/inflightSaves';
 import { isUnloading } from '../lib/daemon';
-import { copyEvent, movedEventDate, singleDayOf } from '../lib/eventCopy';
-import { deleteDays, detachDay, markDays, splitAt, type SeriesScope } from '../lib/eventSeries';
+import { getActiveWorkspaceId } from '../lib/workspaces';
+import { movedEventDate, singleDayOf } from '../lib/eventCopy';
+import type { SeriesScope } from '../lib/eventSeries';
 import { parseExdates } from '../lib/recur.pure';
 import { askSeriesScope } from './SeriesScopeDialog';
 import { useAppStore } from '../store/appStore';
@@ -144,6 +131,18 @@ interface EventEditorProps {
 }
 
 export default function EventEditor({ event, occurrence = null, onReplaced, onSave, onDelete, onOpenTask, onDuplicated, fill = false }: EventEditorProps) {
+  // The workspace the open event lives on: its tag, else the one active when it opened (ids
+  // repeat across hosts). Every call this editor and everything inside it makes goes there
+  // (lib/hostApi.ts), even after another workspace becomes active.
+  const hostKeyRef = useRef<{ id: number | undefined; ws: string } | null>(null);
+  if (!hostKeyRef.current || hostKeyRef.current.id !== event?.id || (event?.workspaceId && event.workspaceId !== hostKeyRef.current.ws)) {
+    hostKeyRef.current = { id: event?.id, ws: event?.workspaceId ?? getActiveWorkspaceId() };
+  }
+  const hostWs = hostKeyRef.current.ws;
+  const {
+    deleteEvent, getEventTasks, linkEventToTask, unlinkEventFromTask, getEventProjects, linkEventToProject,
+    unlinkEventFromProject, getTasks, setEventDone, getEvent, copyEvent, deleteDays, markDays,
+  } = hostApi(hostWs);
   const { projects } = useAppStore();
   const [activeTab, setActiveTab] = useState<'details' | 'linked-tasks' | 'linked-projects' | 'files'>('details');
   const [fileCount, setFileCount] = useState(event?.file_count ?? 0);
@@ -163,6 +162,8 @@ export default function EventEditor({ event, occurrence = null, onReplaced, onSa
   // (as in TaskEditor). `base` is the event as last saved; saves run one at a
   // time and diff against it, so a save never sends a stale field.
   const baseRef = useRef<Event | null>(null);
+  /** The workspace the open event was read from (hostWs), kept for a save that runs later. */
+  const hostRef = useRef<string | null>(event ? hostWs : null);
   const formRef = useRef(form);
   formRef.current = form;
   const onSaveRef = useRef(onSave);
@@ -228,6 +229,9 @@ export default function EventEditor({ event, occurrence = null, onReplaced, onSa
    * `lenient` (on close or switch, where nobody can fix the form any more)
    * saves the other edits and leaves an emptied title or date as it was. */
   const persist = (base: Event, f: Form, lenient = false): Promise<Event> => {
+    // The host `base` was read from, taken now: the save may run after the active workspace
+    // changed (on close, after a switch), and every request of it must still reach that host.
+    const on = hostApi(hostRef.current);
     const occAtCall = baseRef.current?.id === base.id ? occRef.current : null;
     const scopeAtCall = baseRef.current?.id === base.id ? scopeRef.current : null;
     const run = chain.current.then(async () => {
@@ -251,13 +255,13 @@ export default function EventEditor({ event, occurrence = null, onReplaced, onSa
           if (!scope) return latest;
         }
         if (scope === 'this') {
-          const copy = await detachDay(latest, occ, changeOf(latest, f));
+          const copy = await on.detachDay(latest, occ, changeOf(latest, f));
           if (baseRef.current?.id === base.id) adopt(copy, null);
           else onSaveRef.current(copy);
           return copy;
         }
         if (scope === 'following') {
-          const series = await splitAt(latest, occ, changeOf(latest, f));
+          const series = await on.splitAt(latest, occ, changeOf(latest, f));
           if (series) {
             if (baseRef.current?.id === base.id) {
               scopeRef.current = 'all'; // the new series is "this and following" now
@@ -272,7 +276,7 @@ export default function EventEditor({ event, occurrence = null, onReplaced, onSa
         // The whole series moves: its skipped days move with it.
         input.exdates = parseExdates(latest.exdates).map((d) => shiftDay(d, occ, f.eventDate)).join(',') || null;
       }
-      const updated = await inflightRef.current.track(() => updateEventApi(base.id, input));
+      const updated = await inflightRef.current.track(() => on.updateEvent(base.id, input));
       if (baseRef.current?.id === base.id) {
         baseRef.current = updated;
         if (occ && input.event_date) {
@@ -392,6 +396,7 @@ export default function EventEditor({ event, occurrence = null, onReplaced, onSa
       persist(prev, f, true).catch((e) => alert(`Couldn't save your changes to "${f.title || prev.title}": ${errText(e)}`));
     }
     baseRef.current = event;
+    hostRef.current = hostWs;
     occRef.current = occ;
     scopeRef.current = null;
     setForm(viewOf(event, occ));
@@ -597,6 +602,7 @@ export default function EventEditor({ event, occurrence = null, onReplaced, onSa
   );
 
   return (
+    <HostScope ws={hostWs}>
     <div className={rootClass}>
       {/* No title bar: the DetailPane header already shows "EVENT <title>".
           Delete ("Move to Bin") lives in the footer next to Save. */}
@@ -931,6 +937,7 @@ export default function EventEditor({ event, occurrence = null, onReplaced, onSa
           </span>
           <button
             onClick={() => void saveNow()}
+            data-kb="save"
             disabled={saveState === 'saving' || !title.trim() || !eventDate}
             className="g-btn g-btn-ghost g-btn-sm shrink-0"
             title="Save now"
@@ -970,5 +977,6 @@ export default function EventEditor({ event, occurrence = null, onReplaced, onSa
         </button>
       </div>
     </div>
+    </HostScope>
   );
 }

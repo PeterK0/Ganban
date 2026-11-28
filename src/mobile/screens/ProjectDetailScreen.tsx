@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { repeatMark } from "../../lib/repeat.pure";
 import { confirmDialog } from '../../lib/confirm';
 import type { Area, Project, ProjectStats, Event } from "../../types";
 import { getProjectTabs, listAvailableTabs, type TabDescriptor } from "../../lib/daemon";
@@ -235,7 +236,7 @@ export default function ProjectDetailScreen({
                   <ListRow
                     key={t.id}
                     title={isRestricted(t, areas) ? `🔒 ${t.title}` : t.title}
-                    subtitle={areas.find((a) => a.id === t.area_id)?.name}
+                    subtitle={[areas.find((a) => a.id === t.area_id)?.name, repeatMark(t)?.label].filter(Boolean).join(" · ") || undefined}
                     right={<Badge className={priorityClasses(t.priority)}>{t.priority}</Badge>}
                     left={t.pinned ? <span className="text-gold" aria-label="Pinned">★</span> : undefined}
                     onClick={() => nav.push(<TaskDetailScreen task={t} onChanged={refresh} />)}
@@ -386,7 +387,7 @@ function HealthBar({ s }: { s: ProjectStats["tasks_by_status"] }) {
   );
 }
 
-function AreaSheet({ projectId, area, onClose, onSaved }: { projectId: number; area?: Area; onClose: () => void; onSaved: () => void }) {
+export function AreaSheet({ projectId, area, onClose, onSaved }: { projectId: number; area?: Area; onClose: () => void; onSaved: () => void }) {
   const [name, setName] = useState(area?.name ?? "");
   const [description, setDescription] = useState(area?.description ?? "");
   const [busy, setBusy] = useState(false);

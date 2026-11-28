@@ -29,6 +29,20 @@ A task is one thing to do. It carries:
 Open a task in the right-hand pane to edit it in place; linked items (events,
 files) open there too, with ‹ › to step back.
 
+### A task that comes back
+
+Some tasks come round again: a shopping list, a monthly report. In the task's
+**Repeat** row, pick every *N* days, weeks, months or years and the **Next**
+day it comes back (today plus the interval, unless you change it). When it's
+done, it waits: its row shows **↻ back 5 Dec**. On that day it comes back as
+**To Do**, and the bell tells you. If it isn't done by then, it stays as it is
+and the next day moves on. The days keep a fixed rhythm (every second
+Saturday), and "monthly on the 31st" uses the last day of shorter months.
+
+It's the same task each time, with its comments, files and tracked time. The
+day is the host's calendar day (the computer or server Ganban runs on), and the
+host does it even when every app is closed. Set Repeat back to **Never** to stop.
+
 ## Events — work on a timeline
 
 Events are your calendar — **Month / Week / Day / Agenda**. An event can be

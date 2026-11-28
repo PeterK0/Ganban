@@ -1,9 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { logApi, logPerformance } from "./logger";
-import { isMobilePlatform, isWebClient, isDesktopOnline, isTauri, daemonFetch, uploadSharedFile, hasDaemon, getDaemonBaseUrl, getMe, DaemonError } from "./daemon";
+import { isMobilePlatform, isWebClient, isDesktopOnline, isTauri, daemonFetch, uploadSharedFile, hasDaemon, getDaemonBaseUrl, getMe, DaemonError, hostNow } from "./daemon";
 import { localErrorParts } from "./hostError.pure";
 import { parseProfile } from "./profile";
 import type { ProjectFile } from "./daemon";
+import type { SearchResults } from "./search.pure";
 import type {
   Project,
   Area,
@@ -100,9 +101,8 @@ async function httpInvoke<T>(
  * it to a coarse kind and pulses). Reads are filtered here only to skip the
  * fetch; the server filters again. No daemon listening = a silently failed
  * fetch, which is exactly right (nothing to notify). */
-export function reportLocalWrite(command: string): void {
+export function reportLocalWrite(command: string, base = getDaemonBaseUrl()): void {
   if (/^(get|list|verify|export)_/.test(command)) return;
-  const base = getDaemonBaseUrl();
   if (!base) return;
   void fetch(`${base}/events/pulse`, {
     method: "POST",
@@ -148,16 +148,21 @@ async function invokeWithLogging<T>(
   command: string,
   args?: Record<string, any>
 ): Promise<T> {
+  // The host is taken here, once: the request goes to it, and so does a local write's
+  // pulse, which is sent after an await (a workspace switch may come in between).
+  const on = hostNow();
+  const http = useHttpTransport();
+  const pulseBase = http ? null : getDaemonBaseUrl();
   return logPerformance(
     command,
     async () => {
       logApi(command, 'API', args);
       let result: T;
-      if (useHttpTransport()) {
-        result = await httpInvoke<T>(command, args);
+      if (http) {
+        result = await on(() => httpInvoke<T>(command, args));
       } else {
         result = DESKTOP_ONLY.has(command) ? await invoke<T>(command, args) : await invokeLocal<T>(command, args);
-        reportLocalWrite(command); // after success only — failed writes change nothing
+        reportLocalWrite(command, pulseBase); // after success only — failed writes change nothing
       }
       return result;
     },
@@ -512,6 +517,14 @@ export async function verifyFileAttachment(
   return await invokeWithLogging("verify_file_attachment", { attachmentId });
 }
 
+// ============== Search ==============
+
+/** The search over task names, descriptions, comments, events and projects, in groups
+ * (crates/core/src/search.rs). Only what the signed-in reader may see comes back. */
+export async function searchAll(query: string, limit?: number): Promise<SearchResults> {
+  return await invokeWithLogging("get_search_results", { query, limit });
+}
+
 // ============== Comment API ==============
 
 export async function getTaskComments(taskId: number): Promise<Comment[]> {
@@ -570,8 +583,9 @@ export async function getEvent(eventId: number): Promise<Event> {
   return await invokeWithLogging("get_event", { eventId });
 }
 
-export async function createEvent(input: CreateEventInput): Promise<Event> {
-  return await invokeWithLogging("create_event", { input });
+/** A new event; with `projectId` it's linked to that project in the same call. */
+export async function createEvent(input: CreateEventInput, projectId?: number): Promise<Event> {
+  return await invokeWithLogging("create_event", projectId != null ? { input, projectId } : { input });
 }
 
 export async function updateEvent(
@@ -1088,7 +1102,9 @@ export async function attachPastedImage(taskId: number, file: File): Promise<Fil
     // quiet: a pasted screenshot shouldn't flash the upload bar or the bell.
     return (await uploadSharedFile(taskId, file, { quiet: true })) as FileAttachment;
   }
-  if (!isTauri()) {
+  // No host to reach: only this desktop's own database may take it (never a pinned
+  // call whose workspace is gone, which says "online").
+  if (!isTauri() || isDesktopOnline()) {
     throw new Error("Not connected to a daemon and not running in the desktop app");
   }
   const buf = new Uint8Array(await file.arrayBuffer());

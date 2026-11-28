@@ -428,6 +428,11 @@ pub async fn update_task_checked(
         }
     }
     let prev_status = current_task.status.clone();
+    // A rule is checked before anything is written.
+    if let Some(Some(rule)) = &input.repeat {
+        rule.validate()?;
+    }
+    let repeat = input.repeat.clone();
 
     // Prepare completed_at timestamp if status is being changed to "Done"
     let completed_at = if let Some(ref status) = input.status {
@@ -477,7 +482,11 @@ pub async fn update_task_checked(
     .execute(&mut *tx)
     .await?;
 
-    let task = sqlx::query_as::<_, Task>("SELECT * FROM tasks WHERE id = ?").bind(task_id).fetch_one(&mut *tx).await?;
+    let mut task =
+        sqlx::query_as::<_, Task>("SELECT * FROM tasks WHERE id = ?").bind(task_id).fetch_one(&mut *tx).await?;
+    if let Some(rule) = repeat {
+        task = crate::repeat::write_rule(&mut tx, task, rule.as_ref(), crate::repeat::today()).await?;
+    }
     tx.commit().await?;
 
     if task.status != prev_status {

@@ -1,8 +1,7 @@
 import { useState, useEffect } from 'react';
 import { confirmDialog } from '../lib/confirm';
-import { getTaskComments, createComment, updateComment, deleteComment, getUsers } from '../lib/api';
-import { getTaskReactions, hasDaemon, type ReactionSummary } from '../lib/daemon';
-import { refreshEmojiMap, injectCustomEmojis } from '../lib/emoji';
+import type { ReactionSummary } from '../lib/daemon';
+import { injectCustomEmojis } from '../lib/emoji';
 import CommentReactions from './CommentReactions';
 import type { Comment, CreateCommentInput, User } from '../types';
 import CommentEditor from './CommentEditor';
@@ -10,12 +9,14 @@ import MarkdownPreview from './MarkdownPreview';
 import ProfileCardModal from './ProfileCardModal';
 import Avatar from './Avatar';
 import { parseProfile } from '../lib/profile';
+import { useHostApi } from '../lib/hostApi';
 
 interface CommentListProps {
   taskId: number;
 }
 
 export default function CommentList({ taskId }: CommentListProps) {
+  const { hasDaemon, getTaskReactions, getUsers, refreshEmojiMap, getTaskComments, createComment, updateComment, deleteComment } = useHostApi();
   const [comments, setComments] = useState<Comment[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
@@ -151,7 +152,7 @@ export default function CommentList({ taskId }: CommentListProps) {
     const avatarSrc = comment.profile_avatar ?? (author ? parseProfile(author.profile_json).avatar : undefined);
     const kids = childrenOf(comment.id);
     return (
-      <div key={comment.id} className={depth > 0 ? 'g-upd g-upd-reply' : 'g-upd'}>
+      <div key={comment.id} data-comment-id={comment.id} className={depth > 0 ? 'g-upd g-upd-reply' : 'g-upd'}>
         <button
           type="button"
           onClick={() => author && setAuthorUser(author)}
@@ -249,7 +250,7 @@ export default function CommentList({ taskId }: CommentListProps) {
   };
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full" data-comments-for={taskId}>
       {/* Header */}
       <div className="pb-3 flex-shrink-0">
         <div className="flex items-center gap-2">

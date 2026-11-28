@@ -14,16 +14,18 @@ import { DaemonError, getHostStats, hasDaemon, listActiveOracleRuns, type HostSt
  *   (active runs: 20 s idle → 2.5 s while a run is live).
  */
 class SharedPoll<T> {
-  private subs = new Map<number, { ms: number; cb: (v: T) => void }>();
+  private subs = new Map<number, { ms: number; cb: (v: T) => void; more: boolean }>();
   private seq = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private last: T | undefined;
   private lastAt = 0;
   private deniedUntil = 0;
   private inflight: Promise<void> | null = null;
+  /** Whether the last fetch asked for `more` (see subscribe). */
+  private lastMore = false;
 
   constructor(
-    private fetcher: () => Promise<T>,
+    private fetcher: (more: boolean) => Promise<T>,
     private adapt?: (last: T | undefined, ms: number) => number
   ) {
     if (typeof document !== 'undefined') {
@@ -34,11 +36,18 @@ class SharedPoll<T> {
     }
   }
 
-  subscribe(ms: number, cb: (v: T) => void): () => void {
+  /** `more`: this subscriber shows something the fetcher only fetches on request
+   * (the host's GPU figure). A new one fetches at once if the last fetch lacked it. */
+  subscribe(ms: number, cb: (v: T) => void, more = false): () => void {
     const id = ++this.seq;
-    this.subs.set(id, { ms, cb });
+    this.subs.set(id, { ms, cb, more });
     if (this.last !== undefined) cb(this.last);
-    this.schedule();
+    const pending = this.inflight;
+    if (more && pending) {
+      // The fetch on its way may lack it: fetch again once it's back, if so.
+      void pending.then(() => (this.lastMore || !this.subs.has(id) ? undefined : this.tick()));
+    } else if (more && !this.lastMore && this.lastAt > 0) void this.tick();
+    else this.schedule();
     return () => {
       this.subs.delete(id);
       this.schedule();
@@ -84,8 +93,10 @@ class SharedPoll<T> {
       this.schedule();
       return Promise.resolve();
     }
-    this.inflight = this.fetcher()
+    const more = [...this.subs.values()].some((s) => s.more);
+    this.inflight = this.fetcher(more)
       .then((v) => {
+        this.lastMore = more;
         this.last = v;
         this.lastAt = Date.now();
         for (const s of this.subs.values()) s.cb(v);
@@ -131,12 +142,15 @@ export const refreshActiveRuns = () => activeRuns.refresh();
 
 // The live tiles only need `now` + counters; the 8-hour series is fetched
 // separately, rarely (see useHostHistory).
-const hostNow = new SharedPoll<HostStats>(() => getHostStats({ history: false }));
+// The GPU figure costs the host a program start, so it's read only while a view
+// that shows it is open (`gpu`), never for the header chip's colour alone.
+const hostNow = new SharedPoll<HostStats>((gpu) => getHostStats({ history: false, gpu }));
 
-/** Live host vitals + traffic (owner-only; quietly absent for members). */
-export function useHostStats(ms: number): HostStats | null {
+/** Live host vitals + traffic (owner-only; quietly absent for members). `gpu`:
+ * this view shows the GPU figure, so keep it fresh. */
+export function useHostStats(ms: number, gpu = false): HostStats | null {
   const [stats, setStats] = useState<HostStats | null>(null);
-  useEffect(() => hostNow.subscribe(ms, setStats), [ms]);
+  useEffect(() => hostNow.subscribe(ms, setStats, gpu), [ms, gpu]);
   return stats;
 }
 

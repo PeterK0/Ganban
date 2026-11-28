@@ -2,6 +2,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { confirmDialog } from '../lib/confirm';
 import ScrollArea from './ScrollArea';
 import { Modal, DecoHeading } from './gilt';
+import KeyboardSection from './keyboard/KeyboardSection';
 import ProtocolsPanel from './ProtocolsPanel';
 import { useAppStore } from '../store/appStore';
 import { themes } from '../themes';
@@ -107,6 +108,7 @@ type Section = SettingsSection;
 const SECTION_GROUPS: { group: string; items: { key: Section; label: string }[] }[] = [
   { group: 'General', items: [
     { key: 'design', label: 'Design' },
+    { key: 'keyboard', label: 'Keyboard' },
     { key: 'notifications', label: 'Notifications' },
     { key: 'docs', label: 'Documentation' },
     { key: 'data', label: 'Data & Storage' },
@@ -1576,6 +1578,9 @@ function isWindowsHost(): boolean {
             <LoadoutsPanel />
           </div>
         );
+
+      case 'keyboard':
+        return <KeyboardSection />;
 
       case 'docs':
         return (

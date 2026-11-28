@@ -105,7 +105,7 @@ function adopt(task: Task | null) {
 function noteWrite(ws: Workspace, command: string) {
   // Local writes run in-process; tell the loopback host so phones and browser
   // windows get the pulse (api.ts does the same for its own calls).
-  if (ws.id === LOCAL_ID && !isWebClient()) reportLocalWrite(command);
+  if (ws.id === LOCAL_ID && !isWebClient()) reportLocalWrite(command, ws.url);
 }
 
 /** `gen`: a sync's snapshot; an action since then makes this answer stale. */

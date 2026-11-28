@@ -24,37 +24,15 @@ import {
   type PDFRef,
   type PDFDict,
 } from "pdf-lib";
-import { numberSections, type SectionKind } from "./sectionKinds";
+import { STRUCTURE_INFO_KEY, encodeStructureInfo, type TocEntry } from "./structure";
+
+export * from "./structure";
 
 (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = pdfjsWorker;
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
-
-export interface TocEntry {
-  id: string;
-  title: string;
-  startPage: number;
-  endPage: number;
-  level: number;
-  /** 1-based among chapters only; 0 for front and back matter. */
-  chapterNum: number;
-  kind: SectionKind;
-  /** The user's choice of kind, kept so a re-edit doesn't re-guess it. */
-  kindOverride?: SectionKind;
-  children: TocEntry[];
-}
-
-/** A row of the flat structure editor (nesting is the `level` column). */
-export interface FlatEntry {
-  id: string;
-  title: string;
-  startPage: number;
-  level: number;
-  /** Set when the user picked a kind; absent means guessed from the title. */
-  kind?: SectionKind;
-}
 
 /** The shape pdf.js getOutline() returns (just the fields we read). */
 export interface OutlineItem {
@@ -152,80 +130,13 @@ export async function buildTocTree(
       level,
       chapterNum, // provisional: renumberToc assigns the real one
       kind: "chapter",
+      mark: "",
+      label: "",
       children,
     });
   }
 
   return result;
-}
-
-/** Assign endPage values recursively. parentEnd is the last page available
- *  to all entries at this level (either total pages at root, or the parent's
- *  own end page for nested levels). */
-export function assignEndPages(entries: TocEntry[], parentEnd: number): void {
-  for (let i = 0; i < entries.length; i++) {
-    const myEnd =
-      i < entries.length - 1 ? entries[i + 1].startPage - 1 : parentEnd;
-    entries[i].endPage = myEnd;
-    if (entries[i].children.length > 0) {
-      assignEndPages(entries[i].children, myEnd);
-    }
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Structure editor: flat <-> nested
-// ---------------------------------------------------------------------------
-
-export function flattenToc(entries: TocEntry[], level = 0, out: FlatEntry[] = []): FlatEntry[] {
-  for (const e of entries) {
-    out.push({ id: e.id, title: e.title, startPage: e.startPage, level, kind: e.kindOverride });
-    if (e.children.length > 0) flattenToc(e.children, level + 1, out);
-  }
-  return out;
-}
-
-export function nestFlat(flat: FlatEntry[]): TocEntry[] {
-  // Clamp levels so the first entry is at 0 and no jump is deeper than +1
-  let maxAllowed = 0;
-  const normalized = flat.map((e) => {
-    const lvl = Math.max(0, Math.min(e.level, maxAllowed));
-    maxAllowed = lvl + 1;
-    return { ...e, level: lvl };
-  });
-
-  const root: TocEntry[] = [];
-  const childArrays: TocEntry[][] = [root];
-  const numbered = numberSections(normalized);
-
-  normalized.forEach((e, i) => {
-    const entry: TocEntry = {
-      id: e.id,
-      title: e.title.trim() || "Untitled",
-      startPage: e.startPage,
-      endPage: 0,
-      level: e.level,
-      chapterNum: numbered[i].chapterNum,
-      kind: numbered[i].kind,
-      kindOverride: e.level === 0 ? e.kind : undefined,
-      children: [],
-    };
-    childArrays[e.level].push(entry);
-    childArrays.length = e.level + 1;
-    childArrays.push(entry.children);
-  });
-
-  return root;
-}
-
-/** Give a tree read from a PDF outline its kinds and chapter numbers
- * (end pages are left for assignEndPages). */
-export function renumberToc(entries: TocEntry[]): TocEntry[] {
-  return nestFlat(flattenToc(entries));
-}
-
-export function newFlatId(): string {
-  return `flat-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -306,33 +217,30 @@ export function attachOutline(doc: PDFDocument, entries: TocEntry[]): void {
   doc.catalog.set(PDFName.of("Outlines"), rootRef);
 }
 
-// ---------------------------------------------------------------------------
-// Filename template
-// ---------------------------------------------------------------------------
-
-export function sanitize(str: string): string {
-  return str.replace(/[/\\?%*:|"<>]/g, "_").replace(/\s+/g, " ").trim();
+/** Save the structure's kinds, excerpt ends and mid-page marks in the PDF's
+ * Info dictionary, beside the outline that carries titles and pages. */
+export function attachStructureInfo(doc: PDFDocument, entries: TocEntry[]): void {
+  if (entries.length === 0) return;
+  // pdf-lib keeps getInfoDict private; it creates the dictionary when missing.
+  const info = (doc as unknown as { getInfoDict(): PDFDict }).getInfoDict();
+  info.set(PDFName.of(STRUCTURE_INFO_KEY), PDFHexString.fromText(encodeStructureInfo(entries)));
 }
 
-export function buildFilename(
-  template: string,
-  chapterNum: number,
-  bookName: string,
-  title: string,
-  start: number,
-  end: number,
-): string {
-  const safeTitle = sanitize(title);
-  return (
-    template
-      .replace(/{chapter-name}/gi, safeTitle)
-      .replace(/{title}/gi, safeTitle)
-      .replace(/{chapter}/gi, String(chapterNum).padStart(2, "0"))
-      .replace(/{book}/gi, sanitize(bookName))
-      .replace(/{start}/gi, String(start))
-      .replace(/{end}/gi, String(end)) + ".pdf"
-  );
+/** The structure info a PDF saved by PDF Studio carries, or null. */
+export async function readStructureInfo(doc: PDFDocumentProxy): Promise<string | null> {
+  try {
+    const { info } = await doc.getMetadata();
+    const custom = (info as { Custom?: Map<string, unknown> | Record<string, unknown> }).Custom;
+    const value = custom instanceof Map ? custom.get(STRUCTURE_INFO_KEY) : custom?.[STRUCTURE_INFO_KEY];
+    return typeof value === "string" ? value : null;
+  } catch {
+    return null;
+  }
 }
+
+// ---------------------------------------------------------------------------
+// Page text
+// ---------------------------------------------------------------------------
 
 /**
  * Extract text from a PDF page via pdf.js `getTextContent`. Returns "" for a

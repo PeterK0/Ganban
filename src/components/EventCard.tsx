@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { itemMark } from './keyboard/bus';
 import { setEventDone } from '../lib/api';
 import type { Event } from '../types';
 
@@ -133,6 +134,8 @@ export default function EventCard({ event, onClick, isSelected = false, gemClass
 
   return (
     <div
+      data-leap={event.title}
+      {...itemMark('event', event.id, event.workspaceId)}
       onClick={(e) => {
         // ⌘/Ctrl-click picks the card, as elsewhere in the calendar.
         if (select && (e.metaKey || e.ctrlKey)) select.onToggle(e);

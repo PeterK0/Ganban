@@ -147,6 +147,7 @@ mod oracle_run;
 mod pi_rpc;
 mod pi_sandbox;
 mod rag;
+mod repeat_clock;
 mod rules;
 // Public so the desktop shell's Tauri commands can drive auto-share locally
 // (the same logic the daemon's /invoke surface exposes for remote admins).
@@ -228,6 +229,11 @@ pub async fn serve(
         });
     }
     oracle_run::spawn_scheduler(db.clone(), ollama.clone(), storage_root.clone(), stop_rx.clone());
+    // Freshness push hub (G3): writes pulse, clients refetch. Created here (not in router())
+    // so background workers publish too.
+    let hub = events::EventHub::new();
+    // Repeating tasks: a Done task comes back as To Do on its day (now, then every minute).
+    repeat_clock::spawn(db.clone(), hub.clone(), stop_rx.clone());
     // Host health sampler: 30s load/space/db-size rows, 7-day retention.
     hostmon::mark_started();
     hostmon::spawn_sampler(db.clone(), storage_root.clone(), stop_rx.clone());
@@ -254,9 +260,6 @@ pub async fn serve(
         .await;
     }
     drop(stop_rx);
-    // Freshness push hub (G3): writes pulse, clients refetch. Created here (not
-    // in router()) so background workers can someday publish too.
-    let hub = events::EventHub::new();
     // ConnectInfo is needed so the auth layer can treat loopback as the owner.
     let app = router(db, shares, storage_root, rag, ollama, hub).into_make_service_with_connect_info::<SocketAddr>();
     axum::serve(listener, app).with_graceful_shutdown(shutdown).await

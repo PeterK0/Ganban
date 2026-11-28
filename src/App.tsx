@@ -29,31 +29,36 @@ import NotificationCenter from "./components/NotificationCenter";
 import ChatView from "./components/ChatView";
 import ProfileModal from "./components/ProfileModal";
 import DetailPane, { useDetailStack } from "./components/DetailPane";
+import { targetWorkspace } from "./components/useHostBoundPane";
 import PinnedTabs, { PinnedTabsManager } from "./components/PinnedTabs";
 import { applySubView, labelOf, usePins, type Pin } from "./store/pins";
 import { openPinnedTabWindow } from "./lib/windows";
 import { useAppStore, sameProject } from "./store/appStore";
-import { listWorkspaces, getWorkspace, getActiveWorkspaceId, setActiveWorkspace, setLocalUrl, workspacesEnabled, removeWorkspace, LOCAL_ID } from "./lib/workspaces";
-import { wsGetProjects, wsGetAreas, wsGetTasks, wsGetEvents, wsToggleProjectPin, wsArchiveProject, wsDeleteProject } from "./lib/workspaceData";
+import { listWorkspaces, getWorkspace, getActiveWorkspaceId, setActiveWorkspace, setLocalUrl, workspacesEnabled, removeWorkspace, onWorkspaceSwitch, onWorkspaceSwitched, LOCAL_ID } from "./lib/workspaces";
+import { wsGetProjects, wsGetAreas, wsGetTasks, wsGetEvents, wsGetEvent, wsToggleProjectPin, wsArchiveProject, wsDeleteProject } from "./lib/workspaceData";
 import { getActiveUsers, getUser, createProject, getAppSetting } from "./lib/api";
+import { openWhere, shownInPlace } from "./lib/search.pure";
+import { focusComment } from "./lib/focusComment";
+import type { DetailTarget } from "./components/DetailPane";
 import { syncEnabledProjects } from "./lib/fileSync";
-import { getMe, isDesktopOnline, isTauri, isMobilePlatform, hasDaemon, listPendingProposals, subscribeDataPulse, isHostedClient, type PulseOpen } from "./lib/daemon";
+import { getMe, isDesktopOnline, isTauri, isMobilePlatform, hasDaemon, listPendingProposals, subscribeDataPulse, isHostedClient, transportModeChosen, type PulseOpen } from "./lib/daemon";
 import type { PulseKind } from "./lib/livePulse";
 import { daemonStatus } from "./lib/host";
 import { aiEngineStatus } from "./lib/aiEngine";
 import { notify } from "./store/notifications";
-import { DATA_PULSE_EVENT } from "./lib/livePulse";
+import { DATA_PULSE_EVENT, useDataPulse } from "./lib/livePulse";
 import type { Project, User } from "./types";
 import { PaneHandle, ResizablePane, useResizableWidth, usePaneCollapsed } from "./components/gilt";
 import ScrollArea from "./components/ScrollArea";
 import NavButtons from "./components/NavButtons";
-import { useNav } from "./store/navHistory";
+import { useNav, taskPlace, freshTask } from "./store/navHistory";
 import { useGotoTaskMessages } from "./lib/gotoTask";
 import { useTitleBarInset } from "./lib/titleBar";
 import RailProjectsMenu from "./components/RailProjectsMenu";
 import { RailNavButtons, RailViewHost, isRailView, useShownRails } from "./components/RailViews";
 import { useRailTabs } from "./store/railTabs";
 import { projectColorClass, projectInitial } from "./lib/projectColor";
+import { GOTO_TARGETS, GOTO_VIEW, setGotoViews, type GotoTarget } from "./components/keyboard/bus";
 
 /** `rail:<id>` is a tab module's own top-level view (src/components/RailViews.tsx). */
 type View = 'projects' | 'home' | 'bin' | 'reports' | 'events' | 'contacts' | 'chat' | 'atlas' | `rail:${string}`;
@@ -93,7 +98,7 @@ function NavIcon({ d }: { d: string }) {
 function SidebarToggle({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const label = `${collapsed ? 'Expand' : 'Collapse'} the sidebar (${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl+'}B)`;
   return (
-    <button onClick={onToggle} className={`g-iconbtn shrink-0 ${collapsed ? '' : 'ml-auto'}`} style={{ width: 32, height: 32 }} title={label} aria-label={label}>
+    <button onClick={onToggle} data-leap-quiet className={`g-iconbtn shrink-0 ${collapsed ? '' : 'ml-auto'}`} style={{ width: 32, height: 32 }} title={label} aria-label={label}>
       <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true">
         <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" />
         <path d="M9 4.5v15" />
@@ -107,7 +112,12 @@ function SidebarToggle({ collapsed, onToggle }: { collapsed: boolean; onToggle: 
 function App() {
   const [currentView, setCurrentView] = useState<View>('home');
   // Global right-hand detail drawer driven by search results (works from any view).
-  const searchDetail = useDetailStack({ scope: 'search' });
+  // It shows an item only on its own workspace's host: an app back/forward that lands on one
+  // after the workspace changed closes it instead (every item it holds is tagged).
+  const searchDetail = useDetailStack({
+    scope: 'search',
+    beforeShow: (t) => t.kind === 'day' || targetWorkspace(t) === getActiveWorkspaceId(),
+  });
   // The search drawer shares the side pane's width (docs/dev/GILT.md).
   const sidePane = useResizableWidth('side-pane', { side: 'right', min: 340, max: 900, defaultWidth: 420 });
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -143,7 +153,7 @@ function App() {
   const [isSidebarCreating, setIsSidebarCreating] = useState(false);
   const [isJoinOpen, setIsJoinOpen] = useState(false);
   const [wsMenuOpen, setWsMenuOpen] = useState(false);
-  const [wsTick, setWsTick] = useState(0); // bumps when the active workspace changes via the switcher
+  const [wsTick, setWsTick] = useState(0); // bumps when the active workspace changes (onWorkspaceSwitched)
   const [sidebarNewProjectName, setSidebarNewProjectName] = useState('');
   const sidebarMenuRef = useRef<HTMLDivElement>(null);
   // Global badge: how many agent write proposals await the user's decision.
@@ -422,7 +432,7 @@ function App() {
       return (
         !localStorage.getItem('ganban-first-run-done') &&
         !localStorage.getItem('currentUserId') &&
-        !localStorage.getItem('ganban-transport-mode')
+        !transportModeChosen()
       );
     } catch {
       return false;
@@ -639,6 +649,124 @@ function App() {
     if (squeeze >= 3) setIsEventDropdownOpen(false);
   }, [squeeze]);
 
+  // ----- The search's pane -----
+  // It shows only the active workspace's items: its editors read and write through the
+  // active host, and ids repeat across hosts (search.pure `openWhere`). It sits under the
+  // top bar, so the bar stays usable; a click on the bar's controls closes it first.
+  const searchRef = useRef(searchDetail);
+  searchRef.current = searchDetail;
+  const searchPaneRef = useRef<HTMLDivElement>(null);
+  const searchFlush = useRef<(() => Promise<void>) | null>(null);
+  // Whoever changed the active workspace (Home's pane, the Bin, a project), the bar's switcher,
+  // the calendar and the rest learn of it.
+  useEffect(() => onWorkspaceSwitched(() => setWsTick((n) => n + 1)), []);
+  // Anything that changes the active workspace (a pinned tab, back and forward, the
+  // switcher) saves the pane's task to the host it came from, then closes the pane.
+  useEffect(
+    () =>
+      onWorkspaceSwitch(() => {
+        const s = searchRef.current;
+        if (!s.current) return;
+        if (s.current.kind === 'task') searchFlush.current?.().catch((e) => console.warn('Save on workspace switch failed:', e));
+        s.close();
+      }),
+    []
+  );
+  // Esc closes it, unless a dialog, a field, a list or a menu has it: Esc there means "leave
+  // this", not "close the task" (an unsent comment would go).
+  const searchOpen = !!searchDetail.current;
+  useEffect(() => {
+    if (!searchOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
+      const t = e.target instanceof Element ? e.target : null;
+      if (t?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="listbox"], [role="menu"], [role="dialog"], [aria-expanded="true"]')) return;
+      searchRef.current.close();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [searchOpen]);
+  /** Close the pane and let its editors save (to the host they read from) before going on. */
+  const leaveSearchPane = async () => {
+    if (!searchRef.current.current) return;
+    searchRef.current.close();
+    await new Promise((r) => setTimeout(r, 0));
+  };
+  const unavailable = (what: string): void => {
+    notify({ kind: 'info', title: `That ${what} is no longer available`, body: 'It was deleted or moved to the Bin after the search ran.' });
+  };
+  // The newest open wins: an older one still waiting on its host is dropped.
+  const openSeq = useRef(0);
+  /** Open a search result (or the timer's task): the active workspace's in the pane, read
+   * afresh; another workspace's at its own place, which makes that workspace active. Every
+   * item is tagged with its workspace, so the pane never shows it against another host. */
+  const openResult = async (target: DetailTarget, opts?: { commentId?: number }, retried = false): Promise<void> => {
+    if (target.kind === 'day') return void searchDetail.open(target);
+    const seq = ++openSeq.current;
+    const live = () => seq === openSeq.current;
+    const item = target.kind === 'task' ? target.task : target.kind === 'event' ? target.event : target.project;
+    const wsId = item.workspaceId ?? getActiveWorkspaceId();
+    const where = openWhere(target.kind, wsId, getActiveWorkspaceId());
+    const focus = (taskId: number, root?: () => ParentNode | null) =>
+      opts?.commentId && focusComment(taskId, opts.commentId, root, live);
+    if (where === 'task-place' && target.kind === 'task') {
+      await leaveSearchPane();
+      if (!live()) return;
+      if (!(await useNav.getState().goto(taskPlace(target.task, wsId)))) return unavailable('task');
+      focus(target.task.id);
+      return;
+    }
+    if (where === 'project-page' && target.kind === 'project') {
+      await leaveSearchPane();
+      if (!live()) return;
+      const ok = await useNav.getState().goto({ view: 'projects', projectKey: `${wsId}:${target.project.id}`, tab: null, pane: null });
+      if (!ok) unavailable('project');
+      return;
+    }
+    if (where === 'events-view') {
+      await leaveSearchPane();
+      if (!live()) return;
+      setActiveWorkspace(wsId);
+      selectProject(null);
+      setCurrentView('events');
+    }
+    /** Show the item read afresh, if this open is still the newest and its workspace still
+     * the active one (else route it again, once). */
+    const show = (t: DetailTarget) => {
+      if (!live()) return false;
+      if (getActiveWorkspaceId() !== wsId) {
+        if (!retried) void openResult(target, opts, true);
+        return false;
+      }
+      searchDetail.open(t);
+      return true;
+    };
+    if (target.kind === 'task') {
+      const nav = useNav.getState();
+      if (currentView === 'projects' && shownInPlace(nav.entries[nav.index], target.task.id, wsId)) {
+        // Project > Tasks shows it already: there, not in a second editor over it.
+        await leaveSearchPane();
+        if (live()) focus(target.task.id);
+        return;
+      }
+      const fresh = await freshTask(target.task, wsId);
+      if (!live()) return;
+      if (!fresh) return unavailable('task');
+      if (show({ kind: 'task', task: { ...fresh, workspaceId: wsId } })) focus(fresh.id, () => searchPaneRef.current);
+    } else if (target.kind === 'event') {
+      const host = getWorkspace(wsId);
+      const fresh = host ? await wsGetEvent(host, target.event.id).catch(() => null) : null;
+      if (!live()) return;
+      if (!fresh || fresh.archived) return unavailable('event');
+      show({ kind: 'event', event: fresh });
+    } else {
+      const p = target.project;
+      const fresh = useAppStore.getState().projects.find((x) => sameProject(x, p) && !x.archived);
+      if (!fresh) return unavailable('project');
+      show({ kind: 'project', project: { ...fresh, workspaceId: wsId } });
+    }
+  };
+
   // Stable, so the memoised HomeBoard skips App's re-renders.
   const openProjectFromHome = useCallback((project: Project) => {
     selectProject(project);
@@ -649,6 +777,9 @@ function App() {
   useEffect(() => {
     loadResourceCounts();
   }, [projects]);
+  // The top bar's totals follow writes too (a task made on Home or on a phone), not only a
+  // changed project list.
+  useDataPulse(() => void loadResourceCounts(), ['tasks', 'events', 'areas', 'projects']);
 
   // openSettings(section) from any screen (lib/settingsNav.ts).
   useEffect(() => {
@@ -659,6 +790,22 @@ function App() {
     window.addEventListener(OPEN_SETTINGS, open);
     return () => window.removeEventListener(OPEN_SETTINGS, open);
   }, []);
+
+  // `g h`, `g p`… (components/keyboard): a view this user has. The list of shortcuts shows
+  // only those.
+  const goNavRef = useRef<(v: View) => void>(() => {});
+  useEffect(() => {
+    const has = (to: GotoTarget) =>
+      to === 'finance' ? shownRails.some((m) => m.id === 'finance') : NAV.some((n) => n.view === (to === 'assistant' ? 'chat' : to));
+    setGotoViews(GOTO_TARGETS.filter(has));
+    const onGoto = (e: Event) => {
+      const to = (e as CustomEvent<GotoTarget>).detail;
+      if (!has(to)) return;
+      goNavRef.current(to === 'finance' ? 'rail:finance' : to === 'assistant' ? 'chat' : to);
+    };
+    window.addEventListener(GOTO_VIEW, onGoto);
+    return () => window.removeEventListener(GOTO_VIEW, onGoto);
+  }, [shownRails]);
 
   // Keyboard shortcut for settings (cmd+, or ctrl+,)
   useEffect(() => {
@@ -961,6 +1108,7 @@ function App() {
     }
     setCurrentView(view);
   };
+  goNavRef.current = goNav;
 
   /** A project's right-click / "⋯" menu in the sidebar. */
   const renderProjectMenu = (project: Project) => {
@@ -1050,6 +1198,7 @@ function App() {
           role="button"
           tabIndex={0}
           onClick={() => handlePinnedProjectClick(project)}
+          data-leap={project.name}
           onDoubleClick={() => handlePinnedProjectDoubleClick(project)}
           onContextMenu={(e) => { e.preventDefault(); setSidebarOpenMenuProjectId(pkey(project)); }}
           onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handlePinnedProjectClick(project); } }}
@@ -1141,6 +1290,13 @@ function App() {
           // The bar's empty areas move the window (double-click zooms, as on
           // macOS); its buttons stay buttons. Ignored outside the desktop app.
           data-tauri-drag-region
+          // A control on the bar (a pinned tab, the workspace switcher, back…) closes the
+          // search's pane before it acts, so the pane's editor saves to its own host first.
+          // The search itself and the timer's task open things in the pane, so they keep it.
+          onMouseDownCapture={(e) => {
+            const t = e.target as Element;
+            if (searchDetail.current && t.closest('button, a, input, select, [role="button"]') && !t.closest('[data-keeps-search-pane]')) searchDetail.close();
+          }}
         >
           <NavButtons />
           {/* Logo + wordmark: opens Settings */}
@@ -1188,7 +1344,7 @@ function App() {
                       return (
                         <div key={ws.id} className="flex items-center group rounded hover:bg-surface-0">
                           <button
-                            onClick={() => { setActiveWorkspace(ws.id); setWsTick((n) => n + 1); setWsMenuOpen(false); }}
+                            onClick={() => { setActiveWorkspace(ws.id); setWsMenuOpen(false); }}
                             className={`flex-1 min-w-0 text-left px-2 min-h-[34px] text-sm flex items-center gap-2 ${active ? 'text-gold' : 'text-subtext-1 hover:text-text'}`}
                           >
                             <span className="w-4 shrink-0 grid place-items-center" aria-hidden="true">
@@ -1236,6 +1392,7 @@ function App() {
           <div ref={overviewRef} className="relative shrink-0">
             <button
               onClick={() => setOverviewOpen((v) => !v)}
+              data-leap-quiet
               title="Open the overview"
               aria-expanded={overviewOpen}
               aria-haspopup="dialog"
@@ -1313,8 +1470,10 @@ function App() {
             {/* The desktop update offer ("Ganban 1.0.12 is available"), and "What's new" once after an update. */}
             <UpdateNotice />
             <WhatsNewNotice />
-            <SearchBar onSelectResult={(t) => searchDetail.open(t)} />
-            <ActiveTaskWidget onOpenTask={(task) => searchDetail.open({ kind: 'task', task })} />
+            <SearchBar onSelectResult={(t, o) => void openResult(t, o)} />
+            <div data-keeps-search-pane className="contents">
+              <ActiveTaskWidget onOpenTask={(task) => void openResult({ kind: 'task', task })} />
+            </div>
             {/* Compact clock: shows the live time (no date/tz — those live in
                 the popup) and opens the events calendar. The last thing the
                 bar gives up before the wordmark. */}
@@ -1341,8 +1500,8 @@ function App() {
           </div>
         </header>
 
-        {/* Main layout */}
-        <div className="flex flex-1 min-h-0 overflow-hidden">
+        {/* Main layout (relative: the search's pane sits over it, under the top bar) */}
+        <div className="relative flex flex-1 min-h-0 overflow-hidden">
           {/* The sidebar: resizable, and collapsible to an icon rail (Cmd/Ctrl+B). */}
           <ResizablePane
             id="sidebar"
@@ -1473,6 +1632,7 @@ function App() {
 
                   <button
                     onClick={() => setSidebarRestOpen((o) => !o)}
+                    data-leap-quiet
                     aria-expanded={sidebarRestOpen}
                     className={`${SECTION_LABEL} mt-3 hover:text-subtext-1`}
                   >
@@ -1553,7 +1713,7 @@ function App() {
 
         {/* Main content area (keyed: the Refresh button remounts the active
             view, which refetches everything it shows) */}
-        <div className="flex-1 min-w-0 overflow-hidden" key={viewNonce}>
+        <div className="flex-1 min-w-0 overflow-hidden" key={viewNonce} data-kb-main>
           {currentView === 'home' ? (
             <HomeBoard
               onOpenProject={openProjectFromHome}
@@ -1570,7 +1730,7 @@ function App() {
           ) : currentView === 'reports' ? (
             <ReportGenerator />
           ) : currentView === 'events' ? (
-            <CalendarView />
+            <CalendarView key={getActiveWorkspaceId()} />
           ) : currentView === 'contacts' ? (
             <ContactsView />
           ) : currentView === 'chat' ? (
@@ -1586,19 +1746,22 @@ function App() {
             />
           )}
         </div>
-        </div>
 
-        {/* Global detail drawer — opened from search; slides in on the right */}
+        {/* The search's pane: under the top bar, over the content's right side, with a light
+            scrim on the content only. A click on the scrim or Esc closes it. */}
         {searchDetail.current && (
           <>
-            <div className="fixed inset-0 z-40 bg-black/30" onClick={() => searchDetail.close()} />
+            <div className="absolute inset-0 z-[25] bg-crust/40" onMouseDown={() => searchDetail.close()} aria-hidden="true" />
             <div
-              className="fixed right-0 top-0 h-full max-w-[100vw] z-50 bg-surface-0 border-l border-surface-2 shadow-2xl"
+              ref={searchPaneRef}
+              data-search-pane
+              className="absolute right-0 inset-y-0 max-w-full z-[25] bg-surface-0 border-l border-gilt-a shadow-2xl"
               style={{ width: sidePane.width }}
             >
               <PaneHandle side="right" dragging={sidePane.dragging} handleProps={sidePane.handleProps} />
               <DetailPane
                 controller={searchDetail}
+                flush={searchFlush}
                 onChanged={() => loadResourceCounts()}
                 onOpenProject={(project) => {
                   selectProject(project);
@@ -1609,6 +1772,7 @@ function App() {
             </div>
           </>
         )}
+        </div>
 
         {/* Join-a-project modal (discoverable from the sidebar) */}
         <JoinServerModal open={isJoinOpen} onClose={() => setIsJoinOpen(false)} />

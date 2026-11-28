@@ -14,23 +14,28 @@ import {
 } from "../lib/daemon";
 
 import {
-  assignEndPages,
+  applyStructureInfo,
   attachOutline,
+  attachStructureInfo,
   buildFilename,
+  buildStructure,
   buildTocTree,
   extractPageRangeText,
   flattenToc,
   getPageLabelMap,
-  nestFlat,
-  renumberToc,
   newFlatId,
+  placeForPage,
   openPdf,
+  rangedRows,
+  readStructureInfo,
   romanToInt,
   sanitize,
+  sectionAtPage,
   type FlatEntry,
   type TocEntry,
 } from "./pdf/pdfUtils";
-import { SECTION_KINDS, numberSections, type SectionKind } from "./pdf/sectionKinds";
+import { NESTED_KINDS, SECTION_KINDS, numberSections, type SectionKind } from "./pdf/sectionKinds";
+import { filterByName } from "./pdf/fileSearch";
 import ScrollArea from "../components/ScrollArea";
 
 const isPdfFile = (name: string, mime?: string | null) =>
@@ -73,6 +78,27 @@ function formatSize(bytes: number): string {
 
 const SAVED_NOTE = "it's in the Files tab and joins the project knowledge base";
 
+/** localStorage key for the section list's Follow switch. */
+const FOLLOW_KEY = "ganban.pdf.followDocument";
+
+/** What {chapter} gives each kind, for the template's help text. */
+const TEMPLATE_HELP =
+  "Tokens: {chapter} {book} {chapter-name} {start} {end}. {chapter} is 01, 02… for chapters, 00 for front and back matter, " +
+  "01.2 for a section, Annex-B or Annex-01 for an annex, and 01x1 for an excerpt (so it sorts beside its chapter).";
+
+/** The ids of the rows around `id` (outermost first), or [] when absent. */
+function ancestorIds(entries: TocEntry[], id: string | null): string[] {
+  const walk = (es: TocEntry[], path: string[]): string[] | null => {
+    for (const e of es) {
+      if (e.id === id) return path;
+      const found = walk(e.children, [...path, e.id]);
+      if (found) return found;
+    }
+    return null;
+  };
+  return id ? walk(entries, []) ?? [] : [];
+}
+
 /**
  * PDF Studio — chapter extraction, page ranges, merging and outline editing
  * over this project's host-stored files. Inputs are the project's PDFs;
@@ -108,12 +134,69 @@ export default function PdfTab({ projectId }: { projectId: number }) {
   // the user's own scrolling.
   const [jump, setJump] = useState({ page: 1, nonce: 0 });
   const [structureFilename, setStructureFilename] = useState("");
+  // The section list beside the document follows the reading position; a
+  // cosmetic preference, so it lives in localStorage.
+  const [follow, setFollow] = useState(() => {
+    try {
+      return localStorage.getItem(FOLLOW_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const toggleFollow = useCallback(() => {
+    const next = !follow;
+    setFollow(next);
+    try {
+      localStorage.setItem(FOLLOW_KEY, next ? "1" : "0");
+    } catch {
+      /* private mode: the switch still works for this visit */
+    }
+  }, [follow]);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  // Search boxes over the file lists (Documents, and Merge's own list).
+  const [docQuery, setDocQuery] = useState("");
+  const [mergeQuery, setMergeQuery] = useState("");
 
   // Only the selected book keeps a live pdf.js doc (full PDFs sit in memory);
   // everything else is reduced to Book metadata and re-fetched on demand.
   const proxyRef = useRef<{ fileId: number; doc: PDFDocumentProxy } | null>(null);
 
   const selectedBook = selectedFileId != null ? books[selectedFileId] ?? null : null;
+
+  // The draft as it would be saved: numbered, with its page ranges.
+  const draftToc = useMemo(
+    () => (editingStructure && selectedBook ? buildStructure(draftEntries, selectedBook.pageCount) : []),
+    [editingStructure, selectedBook, draftEntries],
+  );
+  // The row of the section holding the page being read, and its ancestors (a
+  // collapsed one stands in for it).
+  const shownToc = editingStructure ? draftToc : selectedBook?.toc ?? [];
+  const currentRowId = useMemo(() => {
+    const rows = rangedRows(shownToc);
+    const i = sectionAtPage(rows, previewPage);
+    return i < 0 ? null : rows[i].id;
+  }, [shownToc, previewPage]);
+  const currentPath = useMemo(() => new Set(ancestorIds(shownToc, currentRowId)), [shownToc, currentRowId]);
+
+  // Follow: keep the current row in view by scrolling the list just enough.
+  // Never moves the document or the focus, and leaves the list alone while a
+  // field in it is being typed in.
+  useEffect(() => {
+    if (!follow || !currentRowId || view !== "toc") return;
+    const c = listRef.current;
+    if (!c) return;
+    const active = document.activeElement;
+    if (active && c.contains(active) && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName)) return;
+    const el = c.querySelector<HTMLElement>('[data-current="true"]');
+    if (!el) return;
+    const head = c.querySelector<HTMLElement>("[data-list-head]");
+    const box = c.getBoundingClientRect();
+    const row = el.getBoundingClientRect();
+    const top = box.top + (head?.offsetHeight ?? 0) + 4;
+    const bottom = box.bottom - 4;
+    if (row.top < top) c.scrollTop -= top - row.top;
+    else if (row.bottom > bottom) c.scrollTop += Math.min(row.bottom - bottom, row.top - top);
+  }, [currentRowId, follow, view, editingStructure]);
 
   // ----- Project file list: project files + shared task-attachment PDFs.
   // Allocating a Files-page upload to a task MOVES its row from project_files
@@ -191,9 +274,11 @@ export default function PdfTab({ projectId }: { projectId: number }) {
         // reopen; otherwise parse the outline into a ToC tree.
         let book = books[file.id];
         if (!book || book.pageCount !== doc.numPages) {
+          // The outline gives titles and pages; a PDF this tab structured
+          // also carries each row's kind and marks in its Info dictionary.
           const outline = await doc.getOutline();
-          const toc = outline ? renumberToc(await buildTocTree(doc, outline, { value: 0 })) : [];
-          assignEndPages(toc, doc.numPages);
+          const flat = outline ? flattenToc(await buildTocTree(doc, outline, { value: 0 })) : [];
+          const toc = buildStructure(applyStructureInfo(flat, await readStructureInfo(doc)), doc.numPages);
           book = {
             fileId: file.id,
             name: file.file_name.replace(/\.pdf$/i, ""),
@@ -205,6 +290,9 @@ export default function PdfTab({ projectId }: { projectId: number }) {
         setSelectedFileId(file.id);
         setSelectedChapter(null);
         setPreviewPage(1);
+        // A new viewer scrolls to the last jump on mount: make that page 1,
+        // not a page jumped to in the book open before.
+        setJump((j) => ({ page: 1, nonce: j.nonce + 1 }));
         setRangeStart(1);
         setRangeEnd(book.pageCount);
         setView("toc");
@@ -264,7 +352,7 @@ export default function PdfTab({ projectId }: { projectId: number }) {
     const end = Math.max(start, Math.min(selectedChapter.endPage, selectedBook.pageCount));
     const filename = buildFilename(
       template,
-      selectedChapter.chapterNum,
+      selectedChapter.mark,
       selectedBook.name,
       selectedChapter.title,
       selectedChapter.startPage,
@@ -290,7 +378,8 @@ export default function PdfTab({ projectId }: { projectId: number }) {
     );
     setStructureFilename(`${selectedBook.name} - structured`);
     setSelectedChapter(null);
-    setPreviewPage(1);
+    // The viewer stays where it is (the same one serves both modes), so the
+    // previewed page does too: resetting it to 1 made ◎ claim page 1.
     setEditingStructure(true);
   }, [selectedBook]);
 
@@ -337,11 +426,13 @@ export default function PdfTab({ projectId }: { projectId: number }) {
     [previewPage, selectedBook],
   );
 
-  /** New draft row starting at the previewed page (appended at top level). */
+  /** New draft row starting at the previewed page, put where that page falls in the list. */
   const addDraftAtPreview = useCallback(() => {
     setDraftEntries((prev) => {
-      const level = prev.length > 0 ? prev[prev.length - 1].level : 0;
-      return [...prev, { id: newFlatId(), title: "", startPage: previewPage, level }];
+      const { index, level } = placeForPage(prev, previewPage);
+      const arr = [...prev];
+      arr.splice(index, 0, { id: newFlatId(), title: "", startPage: previewPage, level });
+      return arr;
     });
   }, [previewPage]);
 
@@ -514,12 +605,19 @@ ${pageText || "(No text layer found — this may be a scanned PDF)"}`;
       const unresolved = parsed.filter((p) => p.kind === "unknown").length;
       const maxRoman = parsed.reduce((m, p) => (p.kind === "roman" && p.page! > m ? p.page! : m), 0);
       const arabicOffset = labelMap ? 0 : maxRoman;
-      const clamped: FlatEntry[] = parsed.map(({ e, page, kind }) => ({
-        id: newFlatId(),
-        title: String(e.title ?? "Untitled").trim() || "Untitled",
-        startPage: Math.max(1, Math.min(pageCount, (page ?? 1) + (kind === "arabic" ? arabicOffset : 0))),
-        level: Math.max(0, Math.min(5, Math.floor(Number(e.level) || 0))),
-      }));
+      const clamped: FlatEntry[] = parsed.map(({ e, page, kind }) => {
+        const title = String(e.title ?? "Untitled").trim() || "Untitled";
+        const level = Math.max(0, Math.min(5, Math.floor(Number(e.level) || 0)));
+        return {
+          id: newFlatId(),
+          title,
+          startPage: Math.max(1, Math.min(pageCount, (page ?? 1) + (kind === "arabic" ? arabicOffset : 0))),
+          level,
+          // A nested "1.2 …" is plainly a numbered section; other kinds are
+          // guessed from the title (Annex, Appendix, Preface…).
+          kind: level > 0 && /^\d+(\.\d+)+\.?\s/.test(title) ? "section" : undefined,
+        };
+      });
 
       if (clamped.length === 0) {
         throw new Error("No valid entries after parsing. Try building the structure manually.");
@@ -606,7 +704,13 @@ ${pageText || "(No text layer found — this may be a scanned PDF)"}`;
     setDraftEntries((prev) => {
       const idx = prev.findIndex((e) => e.id === id);
       if (idx < 0 || prev[idx].level === 0) return prev;
-      return prev.map((e, i) => (i === idx ? { ...e, level: e.level - 1 } : e));
+      // A section is part of something: out at the top level it goes back
+      // to the kind its title suggests.
+      return prev.map((e, i) =>
+        i !== idx
+          ? e
+          : { ...e, level: e.level - 1, kind: e.level === 1 && e.kind === "section" ? undefined : e.kind },
+      );
     });
   }, []);
 
@@ -618,8 +722,7 @@ ${pageText || "(No text layer found — this may be a scanned PDF)"}`;
       return;
     }
 
-    const nested = nestFlat(draftEntries);
-    assignEndPages(nested, selectedBook.pageCount);
+    const nested = buildStructure(draftEntries, selectedBook.pageCount);
 
     const baseName = (structureFilename || `${selectedBook.name} - structured`).trim();
     const filename = `${sanitize(baseName)}.pdf`;
@@ -634,6 +737,7 @@ ${pageText || "(No text layer found — this may be a scanned PDF)"}`;
       for (const page of copied) newDoc.addPage(page);
 
       attachOutline(newDoc, nested);
+      attachStructureInfo(newDoc, nested);
 
       const saved = await uploadOutput(newDoc, filename);
 
@@ -744,12 +848,16 @@ ${pageText || "(No text layer found — this may be a scanned PDF)"}`;
     });
   }, [mergeItems]);
   const availableForMerge = files.filter((f) => !mergeItems.some((m) => m.fileId === f.id));
+  // By name without ".pdf", which every one of them has.
+  const pdfName = (f: ProjectFile) => f.file_name.replace(/\.pdf$/i, "");
+  const shownForMerge = filterByName(availableForMerge, mergeQuery, pdfName);
+  const shownFiles = filterByName(files, docQuery, pdfName);
 
   const previewFilename =
     selectedChapter && selectedBook
       ? buildFilename(
           template,
-          selectedChapter.chapterNum,
+          selectedChapter.mark,
           selectedBook.name,
           selectedChapter.title,
           selectedChapter.startPage,
@@ -781,7 +889,7 @@ ${pageText || "(No text layer found — this may be a scanned PDF)"}`;
             ))}
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3">
+          <div ref={listRef} className="flex-1 overflow-y-auto p-3">
             {view === "docs" && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -805,7 +913,13 @@ ${pageText || "(No text layer found — this may be a scanned PDF)"}`;
                     No PDFs in this project yet — upload some in the Files tab.
                   </p>
                 )}
-                {files.map((f) => {
+                {files.length > 0 && (
+                  <FileSearch value={docQuery} onChange={setDocQuery} shown={shownFiles.length} total={files.length} />
+                )}
+                {files.length > 0 && shownFiles.length === 0 && (
+                  <p className="text-sm text-subtext-0 italic">No PDF name holds “{docQuery.trim()}”.</p>
+                )}
+                {shownFiles.map((f) => {
                   const book = books[f.id];
                   return (
                     <button
@@ -830,6 +944,31 @@ ${pageText || "(No text layer found — this may be a scanned PDF)"}`;
 
             {view === "toc" && (
               <>
+                {selectedBook && (
+                  <div
+                    data-list-head
+                    className="sticky -top-3 z-10 -mx-3 -mt-3 mb-2 px-3 py-1.5 flex items-center justify-between gap-2 bg-mantle border-b border-gilt-b"
+                  >
+                    <span className="g-cap">{editingStructure ? "Editing sections" : "Sections"}</span>
+                    <span
+                      className="flex items-center gap-2"
+                      title="Follow the document: as you scroll it, the list marks the section you're reading and scrolls to keep it in view. Off: the list stays where you leave it while you explore; click a section to go back to it (the one you're reading is still marked)."
+                    >
+                      <span id="pdf-follow" className="text-xs text-subtext-1">
+                        Follow
+                      </span>
+                      <button
+                        onClick={toggleFollow}
+                        role="switch"
+                        aria-checked={follow}
+                        aria-labelledby="pdf-follow"
+                        className="g-tog"
+                      >
+                        <span className="g-tog-k" />
+                      </button>
+                    </span>
+                  </div>
+                )}
                 {!selectedBook ? (
                   <p className="text-sm text-subtext-0 italic">
                     Open a document to view its table of contents.
@@ -841,6 +980,8 @@ ${pageText || "(No text layer found — this may be a scanned PDF)"}`;
                     )}
                     <StructureEditor
                       entries={draftEntries}
+                      structure={draftToc}
+                      currentId={currentRowId}
                       pageCount={selectedBook.pageCount}
                       previewPage={previewPage}
                       onUpdate={updateDraftEntry}
@@ -894,6 +1035,8 @@ ${pageText || "(No text layer found — this may be a scanned PDF)"}`;
                           <TocNode
                             key={entry.id}
                             entry={entry}
+                            currentId={currentRowId}
+                            currentPath={currentPath}
                             selectedId={selectedChapter?.id ?? null}
                             onSelect={(e) => {
                               setSelectedChapter(e);
@@ -1020,7 +1163,18 @@ ${pageText || "(No text layer found — this may be a scanned PDF)"}`;
                         : "All project PDFs are queued."}
                     </p>
                   )}
-                  {availableForMerge.map((f) => (
+                  {availableForMerge.length > 0 && (
+                    <FileSearch
+                      value={mergeQuery}
+                      onChange={setMergeQuery}
+                      shown={shownForMerge.length}
+                      total={availableForMerge.length}
+                    />
+                  )}
+                  {availableForMerge.length > 0 && shownForMerge.length === 0 && (
+                    <p className="text-sm text-subtext-0 italic">No PDF name holds “{mergeQuery.trim()}”.</p>
+                  )}
+                  {shownForMerge.map((f) => (
                     <button
                       key={f.id}
                       onClick={() => void addToMerge(f)}
@@ -1249,7 +1403,7 @@ ${pageText || "(No text layer found — this may be a scanned PDF)"}`;
           <>
             <span
               className="text-xs text-subtext-0 shrink-0"
-              title="Tokens: {chapter} {book} {chapter-name} {start} {end}"
+              title={TEMPLATE_HELP}
             >
               Template
             </span>
@@ -1295,26 +1449,47 @@ ${pageText || "(No text layer found — this may be a scanned PDF)"}`;
 // ToC tree
 // ---------------------------------------------------------------------------
 
+/** The gold bar that marks the row of the section being read. */
+const CURRENT_ROW = "shadow-[inset_2px_0_0_var(--color-gold)]";
+
+/** A row's kind and number as a small label ("Ch. 1", "1.2", "Annex B"). Rows
+ * that are part of their parent show none. */
+function kindLabel(entry: TocEntry): string | null {
+  if (entry.level > 0 && !entry.kindOverride) return null;
+  return entry.label;
+}
+
 function TocNode({
   entry,
+  currentId,
+  currentPath,
   selectedId,
   onSelect,
 }: {
   entry: TocEntry;
+  currentId: string | null;
+  currentPath: Set<string>;
   selectedId: string | null;
   onSelect: (entry: TocEntry) => void;
 }) {
   const [expanded, setExpanded] = useState(true);
   const hasChildren = entry.children.length > 0;
+  // A collapsed row stands in for the current row hidden inside it.
+  const isCurrent = entry.id === currentId || (!expanded && currentPath.has(entry.id));
+  const label = kindLabel(entry);
+  const range = entry.endPage > entry.startPage ? `${entry.startPage}–${entry.endPage}` : String(entry.startPage);
 
   return (
     <div>
       <div
         onClick={() => onSelect(entry)}
+        data-leap={entry.title}
+        data-current={isCurrent || undefined}
+        aria-current={isCurrent ? "location" : undefined}
         style={{ paddingLeft: `${entry.level * 14 + 6}px` }}
         className={`flex items-center gap-1.5 pr-2 py-1 rounded-lg cursor-pointer text-sm ${
           selectedId === entry.id ? "g-on" : "text-text hover:bg-surface-0"
-        }`}
+        } ${isCurrent ? CURRENT_ROW : ""}`}
       >
         {hasChildren ? (
           <button
@@ -1334,13 +1509,27 @@ function TocNode({
         <span className="flex-1 truncate" title={entry.title}>
           {entry.title}
         </span>
-        <span className="text-xs text-subtext-0 shrink-0">{entry.startPage}</span>
+        {label && <span className="text-[10px] text-subtext-0 shrink-0">{label}</span>}
+        <span
+          className="text-xs text-subtext-0 shrink-0 tabular-nums"
+          title={`Pages ${entry.startPage}–${entry.endPage}${entry.startsMidPage ? " (starts mid-page: its first page is also the last of the section before)" : ""}`}
+        >
+          {entry.startsMidPage ? "½ " : ""}
+          {range}
+        </span>
       </div>
 
       {hasChildren &&
         expanded &&
         entry.children.map((child) => (
-          <TocNode key={child.id} entry={child} selectedId={selectedId} onSelect={onSelect} />
+          <TocNode
+            key={child.id}
+            entry={child}
+            currentId={currentId}
+            currentPath={currentPath}
+            selectedId={selectedId}
+            onSelect={onSelect}
+          />
         ))}
     </div>
   );
@@ -1492,6 +1681,7 @@ function ScrollViewer({
               slotRefs.current[i] = el;
             }}
             data-page={i + 1}
+            data-leap-skip
             style={{ minHeight: slotHeight }}
             className="relative"
           >
@@ -1508,6 +1698,8 @@ function ScrollViewer({
 
 function StructureEditor({
   entries,
+  structure,
+  currentId,
   pageCount,
   previewPage,
   onUpdate,
@@ -1524,6 +1716,9 @@ function StructureEditor({
   onShiftAll,
 }: {
   entries: FlatEntry[];
+  /** The entries as they'll be saved: numbered, with page ranges. */
+  structure: TocEntry[];
+  currentId: string | null;
   pageCount: number;
   previewPage: number;
   onUpdate: (id: string, patch: Partial<FlatEntry>) => void;
@@ -1542,8 +1737,18 @@ function StructureEditor({
   const btn =
     "shrink-0 px-1.5 py-1 text-xs bg-surface-0 hover:bg-surface-1 text-subtext-1 rounded disabled:opacity-30";
   const [shift, setShift] = useState(0);
-  // Kinds and chapter numbers as they'll be saved: only chapters are numbered.
+  // Kinds and numbers as they'll be saved.
   const numbered = useMemo(() => numberSections(entries), [entries]);
+  const saved = useMemo(() => {
+    const byId = new Map<string, TocEntry>();
+    const walk = (es: TocEntry[]) => es.forEach((e) => (byId.set(e.id, e), walk(e.children)));
+    walk(structure);
+    return byId;
+  }, [structure]);
+  const clampPage = (raw: string) => {
+    const n = Number(raw);
+    return Math.max(1, Math.min(pageCount, Number.isFinite(n) && n > 0 ? Math.floor(n) : 1));
+  };
 
   return (
     <div className="space-y-1.5">
@@ -1551,6 +1756,7 @@ function StructureEditor({
         Build the table of contents with the document open on the right. ◀ ▶ nest, + adds a row
         below, ◎ claims the previewed page as a row's start, ⇣ claims it AND shifts every row
         below by the same amount, ✕ removes. Focusing a row's page number flips the preview to it.
+        ½ marks a row that starts mid-page: the section before it ends on that page too.
       </p>
       <div className="flex items-center gap-1.5">
         <span
@@ -1577,101 +1783,161 @@ function StructureEditor({
         </button>
       </div>
 
-      {entries.map((entry, i) => (
-        <div
-          key={entry.id}
-          className="flex items-center gap-1"
-          style={{ paddingLeft: `${entry.level * 14}px` }}
-        >
-          <button
-            title="Outdent"
-            onClick={() => onOutdent(entry.id)}
-            disabled={entry.level === 0}
-            className={btn}
+      {entries.map((entry, i) => {
+        const n = numbered[i];
+        const row = saved.get(entry.id);
+        const nested = i > 0 && entry.level > 0;
+        const isExcerpt = n.own && n.kind === "excerpt";
+        const end = row?.endPage ?? entry.startPage;
+        const current = entry.id === currentId;
+        // The mark acts on the row before it at its level: a first row inside
+        // a section has none.
+        const firstAtLevel = i === 0 || entries[i - 1].level < entry.level;
+        const kindValue = nested ? (entry.kind && NESTED_KINDS.includes(entry.kind) ? entry.kind : "") : n.kind;
+        const kindHelp = n.own
+          ? `${SECTION_KINDS.find((k) => k.value === n.kind)?.label}${n.label && n.kind !== "front" && n.kind !== "back" && n.kind !== "excerpt" ? ` ${n.label.replace(/^Ch\. /, "")}` : ""}: ${SECTION_KINDS.find((k) => k.value === n.kind)?.help} File names get {chapter} = ${n.mark}.`
+          : `Part of the row above (${n.label}); its file names get {chapter} = ${n.mark}. Make it a Section or an Excerpt of its own here.`;
+        return (
+          <div
+            key={entry.id}
+            data-current={current || undefined}
+            aria-current={current ? "location" : undefined}
+            className={`rounded-lg py-1 pr-1 space-y-1 ${current ? `${CURRENT_ROW} bg-gilt-b` : ""}`}
+            style={{ paddingLeft: `${entry.level * 14 + 4}px` }}
           >
-            ◀
-          </button>
-          <button
-            title="Indent"
-            onClick={() => onIndent(entry.id)}
-            disabled={i === 0 || entry.level > entries[i - 1].level}
-            className={btn}
-          >
-            ▶
-          </button>
-          <input
-            value={entry.title}
-            placeholder="Chapter title"
-            onChange={(e) => onUpdate(entry.id, { title: e.target.value })}
-            spellCheck={false}
-            className="g-field g-field-sm flex-1 min-w-0 !w-auto !px-2"
-          />
-          {entry.level === 0 && (
-            <select
-              value={numbered[i].kind}
-              onChange={(e) => onUpdate(entry.id, { kind: e.target.value as SectionKind })}
-              title={
-                numbered[i].kind === "chapter"
-                  ? `Chapter ${numbered[i].chapterNum}. Only chapters are numbered.`
-                  : `${SECTION_KINDS.find((k) => k.value === numbered[i].kind)?.label}: not numbered. Only chapters are numbered.`
-              }
-              aria-label="Section kind"
-              className="g-field g-field-sm !w-16 shrink-0 !pl-1.5 !pr-4 ![background-position:right_3px_center]"
-            >
-              {SECTION_KINDS.map((k) => (
-                <option key={k.value} value={k.value}>
-                  {k.value === "chapter" && numbered[i].kind === "chapter"
-                    ? `Ch. ${numbered[i].chapterNum}`
-                    : k.short}
-                </option>
-              ))}
-            </select>
-          )}
-          <input
-            type="number"
-            min={1}
-            max={pageCount}
-            value={entry.startPage}
-            onFocus={() => onJump(entry.startPage)}
-            onChange={(e) => {
-              const n = Number(e.target.value);
-              const clamped = Math.max(
-                1,
-                Math.min(pageCount, Number.isFinite(n) && n > 0 ? Math.floor(n) : 1),
-              );
-              onUpdate(entry.id, { startPage: clamped });
-              onJump(clamped);
-            }}
-            className="g-field g-field-sm !w-14 shrink-0 !px-1.5"
-          />
-          <button
-            title={`Set this chapter's start to the previewed page (p. ${previewPage})`}
-            onClick={() => onSetFromPreview(entry.id)}
-            className={`shrink-0 px-1.5 py-1 text-xs rounded ${
-              entry.startPage === previewPage ? "bg-gilt-b text-gold" : "bg-surface-0 text-subtext-1"
-            }`}
-          >
-            ◎
-          </button>
-          <button
-            title={`Anchor: set this row's start to the previewed page (p. ${previewPage}) AND shift every row below by the same amount — rows above stay. Fixes a printed↔PDF page offset in one click; anchor top-down (front matter first, then Chapter 1).`}
-            onClick={() => onSetFromPreviewCascade(entry.id)}
-            className={btn}
-          >
-            ⇣
-          </button>
-          <button title="Add row below" onClick={() => onAddAfter(entry.id)} className={btn}>
-            +
-          </button>
-          <button
-            title="Delete"
-            onClick={() => onDelete(entry.id)}
-            className="shrink-0 px-1.5 py-1 text-xs bg-surface-0 text-error rounded hover:bg-error/10"
-          >
-            ✕
-          </button>
-        </div>
-      ))}
+            <div className="flex items-center gap-1">
+              <button
+                title="Outdent"
+                onClick={() => onOutdent(entry.id)}
+                disabled={entry.level === 0}
+                className={btn}
+              >
+                ◀
+              </button>
+              <button
+                title="Indent"
+                onClick={() => onIndent(entry.id)}
+                disabled={i === 0 || entry.level > entries[i - 1].level}
+                className={btn}
+              >
+                ▶
+              </button>
+              <input
+                value={entry.title}
+                placeholder="Section title"
+                onChange={(e) => onUpdate(entry.id, { title: e.target.value })}
+                spellCheck={false}
+                className="g-field g-field-sm flex-1 min-w-0 !w-auto !px-2"
+              />
+              <select
+                value={kindValue}
+                onChange={(e) => {
+                  const v = e.target.value as SectionKind | "";
+                  if (v === "") onUpdate(entry.id, { kind: undefined });
+                  // A section is part of something: a top-level row that
+                  // becomes one moves in under the row above.
+                  else if (v === "section" && !nested && i > 0) onUpdate(entry.id, { kind: v, level: 1 });
+                  else onUpdate(entry.id, { kind: v });
+                }}
+                title={kindHelp}
+                aria-label="Section kind"
+                className="g-field g-field-sm !w-24 shrink-0 !pl-1.5 !pr-4 ![background-position:right_3px_center]"
+              >
+                {nested && <option value="">{n.own ? "Part of above" : `in ${n.label}`}</option>}
+                {SECTION_KINDS.filter((k) => !nested || NESTED_KINDS.includes(k.value)).map((k) => (
+                  <option key={k.value} value={k.value}>
+                    {k.value === kindValue && n.own && n.label !== "Section" ? n.label : k.short}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-center gap-1 pl-14">
+              <span className="text-xs text-subtext-0">p.</span>
+              <input
+                type="number"
+                min={1}
+                max={pageCount}
+                value={entry.startPage}
+                aria-label="First page"
+                onFocus={() => onJump(entry.startPage)}
+                onChange={(e) => {
+                  const p = clampPage(e.target.value);
+                  onUpdate(entry.id, { startPage: p });
+                  onJump(p);
+                }}
+                className="g-field g-field-sm !w-14 shrink-0 !px-1.5"
+              />
+              <span className="text-xs text-subtext-0">–</span>
+              {isExcerpt ? (
+                <input
+                  type="number"
+                  min={entry.startPage}
+                  max={pageCount}
+                  value={Math.min(pageCount, Math.max(entry.endPage ?? entry.startPage, entry.startPage))}
+                  aria-label="Last page"
+                  title="The excerpt's last page. It doesn't end the section around it."
+                  onFocus={() => onJump(entry.endPage ?? entry.startPage)}
+                  onChange={(e) => {
+                    const p = Math.max(entry.startPage, clampPage(e.target.value));
+                    onUpdate(entry.id, { endPage: p });
+                    onJump(p);
+                  }}
+                  className="g-field g-field-sm !w-14 shrink-0 !px-1.5"
+                />
+              ) : (
+                <span className="w-8 text-xs text-subtext-0 tabular-nums" title={`Ends on page ${end}`}>
+                  {end}
+                </span>
+              )}
+              {!isExcerpt && (
+                <button
+                  title={
+                    firstAtLevel && !entry.startsMidPage
+                      ? "Starts mid-page: only for a row with a section before it at its level (this is the first one)."
+                      : entry.startsMidPage
+                      ? `Starts mid-page: the section before also ends on p. ${entry.startPage}, so that page is in both files. Click to start on a fresh page.`
+                      : "Starts mid-page? Click so the section before ends on this row's first page too (the page goes in both files)."
+                  }
+                  aria-pressed={!!entry.startsMidPage}
+                  aria-label="Starts mid-page"
+                  disabled={firstAtLevel && !entry.startsMidPage}
+                  onClick={() => onUpdate(entry.id, { startsMidPage: !entry.startsMidPage || undefined })}
+                  className={`${btn} ${entry.startsMidPage ? "g-on" : ""}`}
+                >
+                  ½
+                </button>
+              )}
+              <span className="flex-1" />
+              <button
+                title={`Set this row's start to the previewed page (p. ${previewPage})`}
+                onClick={() => onSetFromPreview(entry.id)}
+                className={`shrink-0 px-1.5 py-1 text-xs rounded ${
+                  entry.startPage === previewPage ? "bg-gilt-b text-gold" : "bg-surface-0 text-subtext-1"
+                }`}
+              >
+                ◎
+              </button>
+              <button
+                title={`Anchor: set this row's start to the previewed page (p. ${previewPage}) AND shift every row below by the same amount — rows above stay. Fixes a printed↔PDF page offset in one click; anchor top-down (front matter first, then Chapter 1).`}
+                onClick={() => onSetFromPreviewCascade(entry.id)}
+                className={btn}
+              >
+                ⇣
+              </button>
+              <button title="Add row below" onClick={() => onAddAfter(entry.id)} className={btn}>
+                +
+              </button>
+              <button
+                title="Delete"
+                onClick={() => onDelete(entry.id)}
+                className="shrink-0 px-1.5 py-1 text-xs bg-surface-0 text-error rounded hover:bg-error/10"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        );
+      })}
 
       <div className="flex gap-1.5">
         <button
@@ -1692,6 +1958,63 @@ function StructureEditor({
           + Add at p. {previewPage}
         </button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The search box over a list of PDFs: filters by name as you type (any case,
+ * any accents, every word in any order), says how many of the list it shows,
+ * and clears with Esc or its ✕.
+ */
+function FileSearch({
+  value,
+  onChange,
+  shown,
+  total,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  shown: number;
+  total: number;
+}) {
+  const active = value.trim() !== "";
+  return (
+    <div className="flex items-center gap-1.5">
+      <div className="relative flex-1 min-w-0">
+        <input
+          type="text"
+          role="searchbox"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && value) {
+              e.preventDefault();
+              e.stopPropagation();
+              onChange("");
+            }
+          }}
+          placeholder="Search PDFs by name"
+          aria-label="Search PDFs by name"
+          spellCheck={false}
+          className="g-field g-field-sm !w-full !pr-7"
+        />
+        {value && (
+          <button
+            onClick={() => onChange("")}
+            title="Clear the search (Esc)"
+            aria-label="Clear the search"
+            className="absolute right-1 top-1/2 -translate-y-1/2 px-1.5 text-xs text-subtext-0 hover:text-text"
+          >
+            ✕
+          </button>
+        )}
+      </div>
+      {active && (
+        <span className="shrink-0 text-xs text-subtext-0 tabular-nums" aria-live="polite">
+          {shown} of {total}
+        </span>
+      )}
     </div>
   );
 }

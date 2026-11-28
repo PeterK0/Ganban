@@ -17,7 +17,11 @@ There are two kinds:
 - **Email** — linked mail threads for the project; the assistant can read them and
   **draft** replies into your Drafts (Ganban never sends). *Tool-bundle.*
 - **PDF Studio** — split, merge, and restructure the project's PDFs; outputs land
-  in Project Files (and the knowledge base). *Tool-bundle.*
+  in Project Files (and the knowledge base). A book's structure marks front
+  matter, chapters, sections, excerpts (a page or a few inside a chapter, as a
+  file of their own), annexes and back matter, and a section can start mid-page
+  (that page goes in both files). The section list follows the document as you
+  scroll (the Follow switch), and a search box filters the PDFs by name. *Tool-bundle.*
 - **NATO Trainer** — the NATO phonetic alphabet, as a spelling/comprehension game.
 
 (The last one is panel-only — surfaces, not agent tools.)

@@ -1065,6 +1065,12 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
     // task_assignees; the two columns ride the replica's row sync.
     let _ = sqlx::query("ALTER TABLE tasks ADD COLUMN visibility TEXT NOT NULL DEFAULT 'area'").execute(pool).await;
     let _ = sqlx::query("ALTER TABLE areas ADD COLUMN restricted INTEGER NOT NULL DEFAULT 0").execute(pool).await;
+    // Repeating tasks (crate::repeat): the rule and the day the task next comes back. Plain
+    // nullable columns, so the replica's row sync carries them; no backfill.
+    for col in ["repeat_every INTEGER", "repeat_unit TEXT", "repeat_next TEXT", "repeat_anchor TEXT"] {
+        let _ = sqlx::query(&format!("ALTER TABLE tasks ADD COLUMN {col}")).execute(pool).await;
+    }
+    let _ = sqlx::query("CREATE INDEX IF NOT EXISTS idx_tasks_repeat_next ON tasks(repeat_next)").execute(pool).await;
     let _ = sqlx::query(
         "CREATE TABLE IF NOT EXISTS area_members (\
             area_id INTEGER NOT NULL REFERENCES areas(id) ON DELETE CASCADE, \

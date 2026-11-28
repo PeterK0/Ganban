@@ -54,6 +54,17 @@ pub struct Task {
     /// (selected members) or "admins".
     #[serde(default = "crate::visibility::default_visibility")]
     pub visibility: String,
+    /// The repeat rule (crate::repeat): every `repeat_every` `repeat_unit` ("days", "weeks",
+    /// "months", "years"), next back on `repeat_next`. All `None` when it doesn't repeat.
+    #[serde(default)]
+    pub repeat_every: Option<i64>,
+    #[serde(default)]
+    pub repeat_unit: Option<String>,
+    #[serde(default)]
+    pub repeat_next: Option<chrono::NaiveDate>,
+    /// The day the rhythm counts from (the day the rule was last set to).
+    #[serde(default)]
+    pub repeat_anchor: Option<chrono::NaiveDate>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -128,6 +139,9 @@ pub struct UpdateTaskInput {
     #[serde(default, deserialize_with = "patch_field", skip_serializing_if = "Option::is_none")]
     pub deadline: Option<Option<DateTime<Utc>>>,
     pub pinned: Option<bool>,
+    /// The repeat rule: missing keeps it, `null` clears it, a rule sets it (crate::repeat).
+    #[serde(default, deserialize_with = "patch_field", skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<Option<crate::repeat::RepeatRule>>,
 }
 
 /// A present field, `null` included, is `Some`; a missing one stays `None` (serde's default).

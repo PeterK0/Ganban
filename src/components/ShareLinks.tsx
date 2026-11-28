@@ -1,19 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal } from './gilt';
 import ScrollArea from './ScrollArea';
-import {
-  createShareLink,
-  getShareDoor,
-  listShareLinks,
-  revokeShareLink,
-  type ShareDoor,
-  type ShareLink,
-  type ShareScope,
-} from '../lib/api';
+import type { ShareDoor, ShareLink, ShareScope } from '../lib/api';
 import { confirmDialog } from '../lib/confirm';
 import { fmtBytes } from '../lib/uploads';
 import type { FileAttachment } from '../types';
 import type { FileEntry } from './files/FileBrowser';
+import { useHostApi } from '../lib/hostApi';
 
 /**
  * Share links (docs/design/SHARE_LINKS.md): the modal that makes one, and the lists
@@ -137,6 +130,7 @@ export function ShareLinkModal({
   onClose: () => void;
   onCreated: (link: ShareLink) => void;
 }) {
+  const { listShareLinks, createShareLink } = useHostApi();
   const hosted = useMemo(() => files.filter((f) => f.hosted), [files]);
   const deviceOnly = useMemo(() => files.filter((f) => !f.hosted), [files]);
   const groups = useMemo(() => groupByFolder(files), [files]);
@@ -375,6 +369,7 @@ export function ShareLinkModal({
 
 /** A task's or a project's links, the share door, and revoking; polls while one is preparing. */
 function useShareLinks(scope: ShareScope) {
+  const { listShareLinks, getShareDoor, revokeShareLink } = useHostApi();
   const [links, setLinks] = useState<ShareLink[] | null>(null);
   const [door, setDoor] = useState<ShareDoor | null>(null);
   const [error, setError] = useState<string | null>(null);

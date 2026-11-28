@@ -452,6 +452,59 @@ textarea.g-field-sm { padding: 6px 10px; }
   line-height: 1.15;
 }
 
+/* A key, as the list of shortcuts shows it (Settings › Keyboard): gold on the dark chip. */
+.g-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--color-crust);
+  color: var(--color-gold);
+  box-shadow: inset 0 0 0 1px var(--color-gilt-a);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Leap's labels (components/keyboard/KeyboardLayer.tsx): the screen dims slightly and each
+   target gets a small two-letter chip beside it, none on another (lib/leap.pure.ts
+   placeLabels). No animation. g-leap-off fades a label the typed letter rules out;
+   g-leap-typed is the letter already typed. */
+.g-leap-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--color-crust) 22%, transparent);
+}
+.g-leap {
+  position: fixed;
+  /* A fixed size (its ring included: 22 by 17, LABEL_W and LABEL_H in lib/leap.pure.ts), so
+     the placer knows the box. */
+  box-sizing: border-box;
+  width: 20px;
+  height: 15px;
+  padding: 1px 0;
+  text-align: center;
+  border-radius: 3px;
+  background: var(--color-crust);
+  color: var(--color-gold);
+  box-shadow: 0 0 0 1px var(--color-gilt-a), 0 1px 3px rgb(0 0 0 / 0.35);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 13px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.g-leap-off { opacity: 0.2; }
+.g-leap-typed { opacity: 0.45; }
+
 /* A switch (the prototype's .tog). Put role="switch" aria-checked on it and a
    <span class="g-tog-k"> inside. g-tog-grn turns it green when on. */
 .g-tog {
@@ -559,6 +612,21 @@ textarea.g-field-sm { padding: 6px 10px; }
 .g-row[aria-selected='true'] {
   background: var(--color-gilt-b);
   box-shadow: inset 2px 0 0 var(--color-gold), inset 0 0 0 1px var(--color-gilt-a);
+}
+/* The search's matched letters: a gilt wash under the text's own colour (readable on
+   Latte too). */
+.g-match {
+  color: inherit;
+  font-weight: 600;
+  background: var(--color-gilt-b);
+  box-shadow: inset 0 -1px 0 var(--color-gold);
+  border-radius: 2px;
+}
+/* A row the app just brought into view (the comment a search hit opened). */
+.g-flash {
+  outline: 2px solid var(--color-gold);
+  outline-offset: 2px;
+  border-radius: 3px;
 }
 /* A list row with a gilt hairline under it (time entries, files, events). */
 .g-frow {

@@ -96,6 +96,25 @@ The resizable panel on the right of Home, the calendar and a project's tasks tha
 in an editor. Its width is shared by every view and remembered per device.
 _Avoid_: drawer, inspector, detail panel
 
+**Leap**:
+Working without the mouse: press the leader key and everything in view that can be clicked or typed into gets a
+two-letter label, named after it where it can be (Tasks = TA); type the label and that thing does what a click would.
+The leader labels where you are (an open dialog, the search's pane, a side pane); pressed twice, the whole window.
+Part of the single-key shortcuts, which are off until switched on in Settings › Keyboard, per device.
+_Avoid_: hints, jump, link hints, quick nav
+
+**Leader key**:
+The key that starts leap: `f` unless changed in Settings › Keyboard. It never acts while the focus is in a field.
+_Avoid_: hotkey, prefix (a prefix is the first key of a two-key shortcut such as `g h`)
+
+### Tasks
+
+**Repeating task**:
+A task with a repeat rule: every N days, weeks, months or years, and the day it next comes back. On that day (the
+host's calendar day) a Done task becomes To Do again; any other status is left alone. Either way the day moves on
+along a fixed rhythm, not counted from when it was ticked. It stays the same task, with its comments, files and time.
+_Avoid_: recurring task, fifth status, series (that's a repeating event)
+
 ### Calendar
 
 **Series**:

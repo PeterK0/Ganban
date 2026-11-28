@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import type { Project, Task } from '../types';
 import { deleteTask } from '../lib/api';
+import RepeatMark from './RepeatMark';
 import TaskEditor from './TaskEditor';
 import EventEditor from './EventEditor';
 import ProjectDetailPanel from './ProjectDetailPanel';
@@ -30,6 +31,7 @@ export default function DetailPane({
   onClose,
   emptyHint,
   taskPage = false,
+  flush,
 }: {
   controller: DetailController;
   onChanged?: () => void;
@@ -40,11 +42,15 @@ export default function DetailPane({
   emptyHint?: string;
   /** Render tasks in the full-page two-pane layout (Tasks tab only). */
   taskPage?: boolean;
+  /** Filled with the task editor's save, for a parent that must save it now (before the
+   * active workspace changes, say). */
+  flush?: { current: (() => Promise<void>) | null };
 }) {
   const { current, open, replace, back, close } = controller;
   // The task editor's save, for ✕ in collapsible mode: the pane hides but the
   // editor stays mounted, so its save on unmount wouldn't run.
-  const flushTask = useRef<(() => Promise<void>) | null>(null);
+  const ownFlush = useRef<(() => Promise<void>) | null>(null);
+  const flushTask = flush ?? ownFlush;
 
   if (!current) {
     return (
@@ -63,6 +69,11 @@ export default function DetailPane({
       ? current.project.name
       : new Date(`${current.date}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 
+  // A linked item an editor opens came from the same host as the item showing: it carries
+  // that item's workspace, so a pane over several workspaces keeps it on its host.
+  const ws = current.kind === 'task' ? current.task.workspaceId : current.kind === 'event' ? current.event.workspaceId : current.kind === 'project' ? current.project.workspaceId : undefined;
+  const sameHost = <T extends { workspaceId?: string }>(x: T): T => (ws && !x.workspaceId ? { ...x, workspaceId: ws } : x);
+
   const kindLabel = current.kind === 'task' ? 'Task' : current.kind === 'event' ? 'Event' : current.kind === 'project' ? 'Project' : 'Day';
   // Pop a task out into its own OS window (desktop only; not from a window
   // that's already standalone).
@@ -72,7 +83,14 @@ export default function DetailPane({
   const actionsInset = `${actionCount * 36 - 14}px`;
 
   return (
-    <div className="h-full flex flex-col bg-base">
+    // data-side-pane: the open task or event beside a list, where leap's labels stay; data-open-item:
+    // which one, for J and K (components/keyboard).
+    <div
+      className="h-full flex flex-col bg-base"
+      data-side-pane
+      data-open-item={current.kind === 'task' ? `task:${current.task.id}` : current.kind === 'event' ? `event:${current.event.id}` : undefined}
+      data-open-ws={ws ?? ''}
+    >
       {/* The title block: a gem and the title, centred over a gold hairline,
           with the pane's actions in its corner. Back and forward live in the
           top bar now (app history, which this pane reports to). */}
@@ -90,7 +108,7 @@ export default function DetailPane({
           )}
           {canPopOut && current.kind === 'task' && (
             <button
-              onClick={() => void openTaskWindow(current.task.id, current.task.project_id, current.task.title)}
+              onClick={() => void openTaskWindow(current.task.id, current.task.project_id, current.task.title, current.task.workspaceId)}
               title="Open this task in a separate window"
               aria-label="Open in new window"
               className="g-iconbtn"
@@ -126,9 +144,11 @@ export default function DetailPane({
       <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
         {current.kind === 'task' && (
           <TaskEditor
-            // No key: TaskEditor resets its form on a [task?.id] change AND
-            // auto-saves the *previous* task on that switch — both rely on the
-            // same instance being reused, so remounting here would lose edits.
+            // Keyed by workspace only: TaskEditor resets its form on a [task?.id]
+            // change AND auto-saves the *previous* task on that switch, which needs
+            // the same instance. Ids repeat across hosts, so another workspace's
+            // task is another editor (the old one saves on unmount, to its host).
+            key={current.task.workspaceId ?? ''}
             task={current.task}
             fill
             page={taskPage}
@@ -152,12 +172,14 @@ export default function DetailPane({
               back();
               return true;
             }}
-            onOpenEvent={(event) => open({ kind: 'event', event })}
+            onOpenEvent={(event) => open({ kind: 'event', event: sameHost(event) })}
           />
         )}
         {current.kind === 'event' && (
           <EventEditor
-            // No key: EventEditor resets its form on an [event] prop change.
+            // Keyed by workspace only (as TaskEditor): it resets its form on an
+            // [event] prop change, but the same id on another host is another event.
+            key={current.event.workspaceId ?? ''}
             event={current.event}
             occurrence={current.occurrence ?? null}
             // A change to one day of a series moved the editor to a one-off copy
@@ -172,28 +194,28 @@ export default function DetailPane({
             }}
             onDuplicated={(e) => {
               onChanged?.();
-              open({ kind: 'event', event: e });
+              open({ kind: 'event', event: sameHost(e) });
             }}
             onDelete={() => {
               // EventEditor already called deleteEvent — just clean up.
               onChanged?.();
               back();
             }}
-            onOpenTask={(task) => open({ kind: 'task', task })}
+            onOpenTask={(task) => open({ kind: 'task', task: sameHost(task) })}
           />
         )}
         {current.kind === 'project' && (
           <ProjectDetailPanel
             project={current.project}
             onOpenProject={onOpenProject}
-            onOpenTask={(task) => open({ kind: 'task', task })}
+            onOpenTask={(task) => open({ kind: 'task', task: sameHost(task) })}
           />
         )}
         {current.kind === 'day' && (
           <DayOverview
             date={current.date}
             scopeProjectId={current.scopeProjectId}
-            onOpenEvent={(event, occurrence) => open({ kind: 'event', event, occurrence })}
+            onOpenEvent={(event, occurrence) => open({ kind: 'event', event: sameHost(event), occurrence })}
             onChanged={onChanged}
           />
         )}
@@ -220,7 +242,7 @@ const STATUS_MARK: Record<string, string> = {
   Blocked: 'g-st g-st-blocked',
 };
 
-/** The task's status, priority and deadline as Gilt tags under its title. */
+/** The task's status, priority, deadline and repeat as Gilt tags under its title. */
 function TaskMarks({ task }: { task: Task }) {
   const due = task.deadline ? new Date(task.deadline) : null;
   const late = !!due && task.status !== 'Done' && due.getTime() < new Date().setHours(0, 0, 0, 0);
@@ -237,6 +259,7 @@ function TaskMarks({ task }: { task: Task }) {
           {due.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
         </span>
       )}
+      <RepeatMark task={task} />
     </div>
   );
 }

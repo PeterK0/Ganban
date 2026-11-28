@@ -2,7 +2,7 @@
 
 use ganban_core::assignments;
 use ganban_core::error::AppError;
-use ganban_core::{auth, ops, visibility};
+use ganban_core::{auth, ops, repeat, visibility};
 use serde_json::{json, Value};
 
 use super::projects::SEES_AREA;
@@ -32,6 +32,16 @@ fn input_area_move(a: &Args<'_>) -> Option<Option<i64>> {
     a.get("input").and_then(|i| i.get("area_id").map(Value::as_i64))
 }
 
+/// The repeat rule a new task is made with, from `input.repeat`, if any.
+fn input_repeat(a: &Args<'_>) -> Result<Option<repeat::RepeatRule>, AppError> {
+    match a.get("input").and_then(|i| i.get("repeat")) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => serde_json::from_value(v.clone())
+            .map(Some)
+            .map_err(|e| AppError::InvalidInput(format!("invalid repeat rule: {e}"))),
+    }
+}
+
 /// Filing a task into an area needs sight of the area: a restricted one is its members'.
 async fn require_area_seen(cx: &Ctx<'_>, user: &AuthUser, area: Option<i64>) -> Result<(), AppError> {
     match area {
@@ -53,7 +63,25 @@ pub(super) const COMMANDS: &[Command] = &[
                 require_area_seen(cx, user, input_area(a)).await
             })
         }))
-        .run(|cx, a| Box::pin(async move { reply(ops::create_task(cx.db, a.input()?).await?) })),
+        .run(|cx, a| {
+            Box::pin(async move {
+                // `input.repeat` (optional): the repeat rule, checked before the task is made.
+                let rule = input_repeat(a)?;
+                if let Some(r) = &rule {
+                    r.validate()?;
+                }
+                let task = ops::create_task(cx.db, a.input()?).await?;
+                let Some(r) = rule else { return reply(task) };
+                match repeat::set_rule(cx.db, task.id, Some(&r)).await {
+                    Ok(task) => reply(task),
+                    Err(e) => {
+                        // No half-made task to retry into a duplicate.
+                        let _ = ops::permanently_delete_task(cx.db, task.id).await;
+                        Err(e)
+                    }
+                }
+            })
+        }),
     // Moving a task into an area you can see is a member's call; taking it out of a
     // restricted area widens who sees it, which is an admin's (ADR 0002).
     // `expectedUpdatedAt` (optional): the task's `updated_at` as the client loaded it.
@@ -323,6 +351,7 @@ async fn task_audience(cx: &Ctx<'_>, task: i64) -> Result<Value, AppError> {
 
 #[cfg(test)]
 mod tests {
+    use ganban_core::repeat;
     use serde_json::{json, Value};
 
     use super::super::testkit::*;
@@ -679,5 +708,69 @@ mod tests {
         // A stamp that isn't a date is the caller's mistake.
         let bad = save(json!({ "title": "x" }), Some(json!("yesterday"))).await.unwrap_err();
         assert!(bad.is_invalid_input(), "{bad}");
+    }
+
+    /// The repeat rule rides create and update: checked (N from 1 to 999, a known unit, a
+    /// real date), cleared by `null`, and a member who can't edit the task can't set it.
+    #[tokio::test]
+    async fn the_repeat_rule_is_checked_set_and_cleared_through_the_commands() {
+        let db = test_db("task_repeat").await;
+        let me = owner(&db).await;
+        let project = seed(&db, "create_project", json!({ "input": { "name": "Home" } })).await["id"].as_i64().unwrap();
+        let next = (repeat::today() + chrono::Duration::days(7)).format("%Y-%m-%d").to_string();
+        let new_task = |rule: Value| {
+            http(
+                &db,
+                me,
+                "create_task",
+                json!({ "input": {
+                "project_id": project, "title": "Shopping list", "status": "To Do", "priority": "Low", "repeat": rule,
+            } }),
+            )
+        };
+
+        // Made with a rule.
+        let t = new_task(json!({ "every": 2, "unit": "weeks", "next": next })).await.unwrap();
+        assert_eq!((t["repeat_every"].as_i64(), t["repeat_unit"].as_str()), (Some(2), Some("weeks")));
+        assert_eq!(t["repeat_next"].as_str(), Some(next.as_str()));
+        let task = t["id"].as_i64().unwrap();
+
+        // A bad rule makes no task.
+        for bad in [
+            json!({ "every": 0, "unit": "weeks", "next": next }),
+            json!({ "every": 1000, "unit": "weeks", "next": next }),
+            json!({ "every": 1, "unit": "hours", "next": next }),
+            json!({ "every": 1, "unit": "days", "next": "2026-02-30" }),
+            json!({ "every": "two", "unit": "days", "next": next }),
+        ] {
+            assert!(new_task(bad.clone()).await.unwrap_err().is_invalid_input(), "{bad}");
+        }
+        assert_eq!(seed(&db, "get_tasks", json!({ "projectId": project })).await.as_array().unwrap().len(), 1);
+
+        // Updated, refused when bad, cleared with null.
+        let update = |fields: Value| http(&db, me, "update_task", json!({ "taskId": task, "input": fields }));
+        let t = update(json!({ "repeat": { "every": 1, "unit": "months", "next": next } })).await.unwrap();
+        assert_eq!(t["repeat_unit"], "months");
+        assert!(update(json!({ "repeat": { "every": 1, "unit": "months", "next": "soon" } }))
+            .await
+            .unwrap_err()
+            .is_invalid_input());
+        let t = update(json!({ "title": "Shop" })).await.unwrap();
+        assert_eq!(t["repeat_unit"], "months", "a save without it keeps it");
+        let t = update(json!({ "repeat": null })).await.unwrap();
+        assert!(t["repeat_every"].is_null() && t["repeat_unit"].is_null() && t["repeat_next"].is_null());
+
+        // Someone outside the project can't set it.
+        let stranger = member(&db, 9, &[]).await;
+        let e = http(
+            &db,
+            stranger,
+            "update_task",
+            json!({ "taskId": task, "input": { "repeat": { "every": 1, "unit": "days", "next": next } } }),
+        )
+        .await
+        .unwrap_err();
+        assert!(!e.is_invalid_input(), "refused for access, not input: {e}");
+        assert!(seed(&db, "get_tasks", json!({ "projectId": project })).await[0]["repeat_every"].is_null());
     }
 }

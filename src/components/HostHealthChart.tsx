@@ -22,7 +22,7 @@ export default function HostHealthChart({ history }: { history: HostStats['histo
           formatter={(v, name) => [`${String(v ?? '')}%`, name === 'cpu' ? 'CPU' : name === 'gpu' ? 'GPU' : 'Memory']}
         />
         <Line type="monotone" dataKey="cpu" stroke="var(--color-primary)" strokeWidth={1.5} dot={false} />
-        <Line type="monotone" dataKey="gpu" stroke="var(--color-success)" strokeWidth={1.5} dot={false} connectNulls />
+        <Line type="monotone" dataKey="gpu" stroke="var(--color-success)" strokeWidth={1.5} dot={false} />
         <Line type="monotone" dataKey="mem" stroke="var(--color-warning)" strokeWidth={1.5} dot={false} />
       </LineChart>
     </ResponsiveContainer>

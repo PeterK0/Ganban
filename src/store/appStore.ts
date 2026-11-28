@@ -3,7 +3,11 @@ import type { RangePreset, ReportGrouping } from '../lib/reportGenerator';
 import { persist } from 'zustand/middleware';
 import type { Project, Task, Area } from '../types';
 import { defaultTheme } from '../themes';
-import { setActiveWorkspace, LOCAL_ID } from '../lib/workspaces';
+import { setActiveWorkspace, getActiveWorkspaceId, LOCAL_ID } from '../lib/workspaces';
+
+/** A task tagged with its workspace: an untagged one came from the active host. */
+const withWorkspace = (t: Task): Task => (t.workspaceId ? t : { ...t, workspaceId: getActiveWorkspaceId() });
+const sameTask = (a: Task, b: Task) => a.id === b.id && withWorkspace(a).workspaceId === withWorkspace(b).workspaceId;
 
 /** K2: a project is identified by (workspace, id) — ids collide across hosts
  * (every DB starts at 1). Absent workspaceId means the local workspace. */
@@ -120,13 +124,15 @@ export const useAppStore = create<AppState>()(
       activeTask: null,
       setTasks: (tasks) => set({ tasks }),
       selectTask: (task) => set({ selectedTask: task }),
-      setActiveTask: (task) => set({ activeTask: task }),
+      // The active task keeps the workspace it was set in: an untagged task comes from the
+      // active host (Project > Tasks), and ids repeat across hosts.
+      setActiveTask: (task) => set({ activeTask: task && withWorkspace(task) }),
       addTask: (task) => set((state) => ({ tasks: [...state.tasks, task] })),
       updateTask: (task) =>
         set((state) => ({
           tasks: state.tasks.map((t) => (t.id === task.id ? task : t)),
           selectedTask: state.selectedTask?.id === task.id ? task : state.selectedTask,
-          activeTask: state.activeTask?.id === task.id ? task : state.activeTask,
+          activeTask: state.activeTask && sameTask(state.activeTask, task) ? withWorkspace(task) : state.activeTask,
         })),
       removeTask: (taskId) =>
         set((state) => ({

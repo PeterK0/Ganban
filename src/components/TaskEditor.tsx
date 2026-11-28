@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { updateTask as updateTaskApi, getTimeEntries, getTaskTotalTime, getAreas, getFileAttachments, createFileAttachment, deleteFileAttachment, updateFileAttachment, getTaskEvents, getProjectEvents, linkEventToTask, unlinkEventFromTask, shareFileAttachment, unshareFileAttachment, getProjectStorage, setProjectQuota, attachPastedImage, getAssignees, assignTask, unassignTask, assignContact, unassignContact, getProjectMemberOverview } from '../lib/api';
+import { hostApi, HostScope } from '../lib/hostApi';
 import AssigneePicker from './AssigneePicker';
 import { openTaskWindow } from '../lib/windows';
 import { useAppStore } from '../store/appStore';
@@ -12,10 +12,11 @@ import MarkdownPreview from './MarkdownPreview';
 import MultiSelectDropdown from './MultiSelectDropdown';
 import { open } from '@tauri-apps/plugin-dialog';
 import { openPathHere } from '../lib/systemOpen';
-import { isTauri, isUnloading, hasDaemon, restoreSharedFile, runLocalAgentTask, submitProposal, downloadSharedFile, openSharedFile } from '../lib/daemon';
-import { canShowInFolder, hasFilePaths, revealFile, type RevealResult } from '../lib/shell';
+import { isTauri, isUnloading } from '../lib/daemon';
+import { hasFilePaths, type RevealResult } from '../lib/shell';
 import { afterReveal, type Locatable } from '../lib/fileLocation.pure';
 import TaskVisibilityField from './TaskVisibilityField';
+import RepeatField from './RepeatField';
 import TaskVisibilityBadge, { isRestricted } from './TaskVisibilityBadge';
 import { Modal } from './gilt';
 import TaskUploadArea from './TaskUploadArea';
@@ -24,14 +25,16 @@ import FileBrowser, { type FileEntry } from './files/FileBrowser';
 import type { TaskUploadHandle } from './TaskUploadArea';
 import { useProjectRole } from '../lib/projectRole';
 import { onBeforeRestart } from '../lib/restartFlush';
+import { getActiveWorkspaceId, LOCAL_ID } from '../lib/workspaces';
 import { inflightSaves } from '../lib/inflightSaves';
 import { insertAt, insertLineAt, type Inserted } from '../lib/insertAtCaret';
+import { SET_STATUS, type SetStatus, type StatusName } from './keyboard/bus';
 import {
   dropDraft, FIELD_LABELS, keepDraft, readDraft, rebaseForm, resolveConflict, saveFormChecked, takeFields, TaskConflict,
   type FormField,
 } from '../lib/taskConflict';
 import {
-  applyForm, FORM_FIELDS, forgetPending, formFromTask, formsEqual, formToUpdate, freshest, isFormDirty, isFormSavable,
+  applyForm, FORM_FIELDS, forgetPending, formFromTask, formsEqual, formToUpdate, freshest, isFormDirty, isFormSavable, keepHostRule,
   beginSave, rememberPending, rememberSaved, type TaskForm,
 } from '../lib/taskForm';
 
@@ -118,8 +121,26 @@ interface TaskEditorProps {
 }
 
 export default function TaskEditor({ task, onSave, onDelete, width = 384, fill = false, page = false, onOpenEvent, flushOnClose }: TaskEditorProps) {
+  // The workspace the open task lives on: its tag, else the one active when it opened (ids
+  // repeat across hosts). Every call this editor and everything inside it makes goes there
+  // (lib/hostApi.ts), even after another workspace becomes active.
+  const hostKeyRef = useRef<{ id: number | undefined; ws: string } | null>(null);
+  if (!hostKeyRef.current || hostKeyRef.current.id !== task?.id || (task?.workspaceId && task.workspaceId !== hostKeyRef.current.ws)) {
+    hostKeyRef.current = { id: task?.id, ws: task?.workspaceId ?? getActiveWorkspaceId() };
+  }
+  const hostWs = hostKeyRef.current.ws;
+  const {
+    getTimeEntries, getTaskTotalTime, getAreas, getFileAttachments, createFileAttachment, deleteFileAttachment,
+    updateFileAttachment, getTaskEvents, getProjectEvents, linkEventToTask, unlinkEventFromTask, shareFileAttachment,
+    unshareFileAttachment, getProjectStorage, setProjectQuota, attachPastedImage, getAssignees, assignTask, unassignTask,
+    assignContact, unassignContact, getProjectMemberOverview,
+    hasDaemon, restoreSharedFile, runLocalAgentTask, submitProposal, downloadSharedFile, openSharedFile,
+    canShowInFolder, revealFile,
+  } = hostApi(hostWs);
   const { setTaskTime, activeTask, setActiveTask } = useAppStore();
-  const isActive = !!task && activeTask?.id === task.id;
+  // The timer's active task carries its workspace, so it times on this task's host.
+  const activeOn = (t: Task): Task => (t.workspaceId || hostWs === LOCAL_ID ? t : { ...t, workspaceId: hostWs });
+  const isActive = !!task && activeTask?.id === task.id && (activeTask.workspaceId ?? LOCAL_ID) === (task.workspaceId ?? hostWs);
 
   // All hooks must be called unconditionally before any early returns
   // The form opens on the newest copy of the task this window knows (see the
@@ -136,6 +157,7 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
   const [currency, setCurrency] = useState(seedForm?.currency ?? '');
   const [deadline, setDeadline] = useState(seedForm?.deadline ?? '');
   const [areaId, setAreaId] = useState<number | undefined>(seedForm?.areaId);
+  const [repeat, setRepeat] = useState(seedForm?.repeat ?? '');
   // The task the form state belongs to. It changes with the form (the seeding
   // effect), not with the prop: in the render where the prop moves to another
   // task, the form still holds the previous task's values.
@@ -170,7 +192,7 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
   const [highlightedFileId, setHighlightedFileId] = useState<number | null>(null);
   // Uploaded folders show as collapsible groups; these are the open ones.
   // Project admins and the host's owner may share links and raise the quota.
-  const { canManage } = useProjectRole(task?.project_id);
+  const { canManage } = useProjectRole(task?.project_id, hostWs);
   const uploadArea = useRef<TaskUploadHandle>(null);
   // Confirmation dialog before linking a LOCAL attachment (it has to be uploaded
   // to the server first, which makes it visible to everyone with task access).
@@ -259,7 +281,7 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
   // The form as plain data (lib/taskForm.ts), and the latest one in a ref: the
   // save on close runs from a cleanup closure that would otherwise hold the
   // first render's state.
-  const form: TaskForm = { title, description, status, priority, prefix, cost, currency, deadline, areaId };
+  const form: TaskForm = { title, description, status, priority, prefix, cost, currency, deadline, areaId, repeat };
   const latestFormRef = useRef<{ taskId: number | null; form: TaskForm }>({ taskId: null, form });
   latestFormRef.current = { taskId: formTaskId, form };
   // A save found the task changed elsewhere, in a field this edit changed too
@@ -279,6 +301,7 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
     setCurrency(f.currency);
     setDeadline(f.deadline);
     setAreaId(f.areaId);
+    setRepeat(f.repeat);
   };
   const onSaveRef = useRef(onSave);
   onSaveRef.current = onSave;
@@ -294,14 +317,20 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
   const inflightRef = useRef(inflightSaves<UpdateTaskInput>());
   /** Send `input` for `base` to the host and remember the answer, so an editor
    * that reopens from an older copy shows it (lib/taskForm.ts, saved copies). */
-  const saveToHost = async (base: Task, input: UpdateTaskInput, seq = beginSave()): Promise<Task> =>
-    rememberSaved(base, await inflightRef.current.track(() => updateTaskApi(base.id, input), input), seq);
+  // The workspace the open task was read from (hostWs). Saves go there even when they start
+  // after the active workspace changed (on close, after a switch): ids repeat across hosts.
+  const hostRef = useRef<string | null>(task ? hostWs : null);
+  const hostOf = (t: Task) => t.workspaceId ?? hostRef.current;
+  const saveToHost = async (base: Task, input: UpdateTaskInput, seq = beginSave()): Promise<Task> => {
+    const host = hostOf(base);
+    return rememberSaved(base, await inflightRef.current.track(() => hostApi(host).updateTask(base.id, input), input), seq);
+  };
   /** Save the form `f`, an edit of `base`, checked against the version it's based on:
    * a save the other edit doesn't touch goes again by itself; a clash rejects with a
    * TaskConflict. */
-  const saveFormToHost = async (base: Task, f: TaskForm, seq = beginSave()): Promise<Task> => {
-    const send = () => saveFormChecked(base, f, (input, stamp) => updateTaskApi(base.id, input, stamp));
-    const saved = rememberSaved(base, await inflightRef.current.track(send, formToUpdate(f)), seq);
+  const saveFormToHost = async (base: Task, f: TaskForm, seq = beginSave(), host = hostOf(base)): Promise<Task> => {
+    const send = () => saveFormChecked(base, f, (input, stamp) => hostApi(host).updateTask(base.id, input, stamp));
+    const saved = rememberSaved(base, await inflightRef.current.track(send, keepHostRule(formToUpdate(f), formFromTask(base), f)), seq);
     dropDraft(base);
     return saved;
   };
@@ -425,6 +454,7 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
     const autoSave = async () => {
       // Skip if this is the first render
       if (previousTaskId === null) {
+        hostRef.current = hostWs;
         setPreviousTaskId(task.id);
         // The copy the form opened on (the first render's), if it's this task.
         prevTaskSnapshot.current = seedTask?.id === task.id ? seedTask : freshest(task);
@@ -442,6 +472,8 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
       // time, and the resulting host pulse reloads the whole dashboard.
       const prev = prevTaskSnapshot.current;
       const prevId = previousTaskId;
+      const prevHost = hostRef.current;
+      hostRef.current = hostWs;
       setPreviousTaskId(task.id);
       prevTaskSnapshot.current = freshest(task);
       const sent = sentRef.current?.taskId === prevId && formsEqual(sentRef.current.form, form);
@@ -457,7 +489,7 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
         rememberPending(prev, pending, seq);
         try {
           // Save the old task (prev), not the one now open.
-          onSave(await saveFormToHost(prev, form, seq));
+          onSave(await saveFormToHost(prev, form, seq, prev.workspaceId ?? prevHost));
         } catch (error) {
           forgetPending(pending);
           if (error instanceof TaskConflict) onConflict(error, prev); // kept for its next opening
@@ -489,6 +521,7 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
     setEditMinHeight(null); // reset the captured height on task switch
     setDeadline(seed.deadline);
     setAreaId(seed.areaId);
+    setRepeat(seed.repeat);
     setPinned(t.pinned || false);
     setFormTaskId(t.id); // batched with the values above: one render has both
     deletingRef.current = null;
@@ -699,6 +732,14 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
       })),
     [fileAttachments],
   );
+  // A search hit on a comment asks for this task's comments (SearchBar's focusComment).
+  useEffect(() => {
+    const onShow = (e: globalThis.Event) => {
+      if ((e as CustomEvent<{ taskId: number }>).detail?.taskId === task?.id) setActiveTab('comments');
+    };
+    window.addEventListener('ganban:show-comments', onShow);
+    return () => window.removeEventListener('ganban:show-comments', onShow);
+  }, [task?.id]);
   const handleDescriptionFileOpen = useCallback((id: number) => {
     setHighlightedFileId(id);
     setActiveTab('files');
@@ -990,7 +1031,7 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
     }
   };
 
-  const saveTask = async (descOverride?: string) => {
+  const saveTask = async (descOverride?: string, patch?: Partial<TaskForm>) => {
     if (!task) return;
     // A paste or /file link while the conflict notice is open stays in the form:
     // only the notice's answers (or Save) pick a version.
@@ -998,7 +1039,7 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
     setIsSaving(true);
     try {
       const base = prevTaskSnapshot.current?.id === task.id ? prevTaskSnapshot.current : task;
-      const sentForm = { ...form, description: descOverride ?? description };
+      const sentForm = { ...form, description: descOverride ?? description, ...patch };
       const updatedTask = await saveFormToHost(base, sentForm);
       prevTaskSnapshot.current = updatedTask; // the save on close compares against this
       sentRef.current = { taskId: task.id, form: sentForm };
@@ -1019,6 +1060,8 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
   };
 
   const handleSave = () => saveTask();
+  const saveTaskRef = useRef(saveTask);
+  saveTaskRef.current = saveTask;
 
   // The conflict notice's two answers. Mine: save the form on the new version.
   // The other: the clashing fields take its values; the rest of the edit stays.
@@ -1091,6 +1134,36 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
     void insertFileOption(option, slashIdx, pos);
   };
 
+  // `s` then a letter (components/keyboard): the status as the Status select gives it, then
+  // saved as Save changes saves it (the same conflict check, the same host). One save after
+  // another, so a second key doesn't race the first one's answer.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const statusSaves = useRef<Promise<void>>(Promise.resolve());
+  const setStatusRef = useRef<(next: StatusName) => boolean>(() => false);
+  setStatusRef.current = (next) => {
+    // Mid-switch the form still holds the task before: no key acts on it.
+    if (!task || formTaskId !== task.id) return false;
+    setStatus(next);
+    // An open conflict notice picks the version; a task with no title can't be saved.
+    if (conflictRef.current?.taskId === task.id || !title.trim()) return true;
+    // The save runs with the form as it is then (saveTaskRef), and only while this task is still the one shown.
+    const id = task.id;
+    statusSaves.current = statusSaves.current
+      .then(() => (latestFormRef.current.taskId === id ? saveTaskRef.current(undefined, { status: next }) : undefined))
+      .catch((e) => console.error('Status save failed:', e));
+    return true;
+  };
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const on = (e: globalThis.Event) => {
+      const d = (e as CustomEvent<SetStatus>).detail;
+      d.done = setStatusRef.current(d.status);
+    };
+    el.addEventListener(SET_STATUS, on);
+    return () => el.removeEventListener(SET_STATUS, on);
+  }, [!!task]);
+
   // Fixed-width right rail by default; fills its parent inside DetailPane.
   const rootClass = fill
     ? 'bg-base flex flex-col h-full w-full'
@@ -1115,7 +1188,8 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
   }
 
   return (
-    <div className={rootClass} style={rootStyle}>
+    <HostScope ws={hostWs}>
+    <div ref={rootRef} className={rootClass} style={rootStyle} data-task-editor={task.id}>
       {/* No title bar: the surrounding DetailPane header already shows the task
           title (and in the Tasks tab the selected row supplies the context).
           Delete lives at the bottom; "Active" sits beside "Pin task". */}
@@ -1391,6 +1465,7 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
               {page && (
                 <button
                   onClick={handleSave}
+                  data-kb="save"
                   disabled={isSaving || !title.trim()}
                   className="g-btn g-btn-pri g-glint w-full min-h-[44px]"
                 >
@@ -1443,6 +1518,8 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
                     className="g-field"
                   />
                 </div>
+
+                <RepeatField value={repeat} status={status} onChange={setRepeat} />
 
                 {/* Assignees — who this task belongs to. Click a chip to edit its
                     advisory work brief (rendered on the assignee's side, never
@@ -1574,7 +1651,8 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
                     <span className="block text-[13px] text-subtext-0">{isActive ? 'The timer is tracking it' : 'The task the timer tracks'}</span>
                   </div>
                   <button
-                    onClick={() => setActiveTask(isActive ? null : task)}
+                    onClick={() => setActiveTask(isActive ? null : activeOn(task))}
+                    data-kb="timer"
                     title="The task the timer tracks. Tip: double-click a task in any list to set it active."
                     role="switch"
                     aria-checked={isActive}
@@ -1718,7 +1796,7 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
                       DetailPane the button sits in its top row instead. */}
                   {!fill && isTauri() && !new URLSearchParams(window.location.search).get('pane') && (
                     <button
-                      onClick={() => void openTaskWindow(task.id, task.project_id, task.title)}
+                      onClick={() => void openTaskWindow(task.id, task.project_id, task.title, hostRef.current ?? undefined)}
                       title="Open this task in a separate window"
                       className="g-btn g-btn-ghost w-full"
                     >
@@ -2014,6 +2092,7 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
         <div className="flex-shrink-0 px-[22px] py-3.5 border-t border-gilt-a bg-mantle">
           <button
             onClick={handleSave}
+            data-kb="save"
             disabled={isSaving || !title.trim()}
             className="g-btn g-btn-pri g-glint w-full min-h-[44px]"
           >
@@ -2087,6 +2166,7 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
         </Modal>
       )}
     </div>
+    </HostScope>
   );
 }
 

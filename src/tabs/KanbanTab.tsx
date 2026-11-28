@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { itemMark } from '../components/keyboard/bus';
 import { getTasks, updateTaskStatus, getAreas, getProjectAssignees, archiveTask, getProjectCommentBoard } from '../lib/api';
 import { hasDaemon, listProjectAttachments } from '../lib/daemon';
 import { useAppStore } from '../store/appStore';
@@ -12,6 +13,8 @@ import { assigneeKey } from '../types';
 import TaskVisibilityBadge from '../components/TaskVisibilityBadge';
 import { ResizablePane } from '../components/gilt';
 import { areaGem, dueTag, statusMark } from '../components/taskMarks';
+import RepeatMark, { repeats } from '../components/RepeatMark';
+import { doneNotice } from '../lib/repeat.pure';
 
 const COLUMNS: { status: TaskStatus; label: string }[] = [
   { status: 'To Do', label: 'To Do' },
@@ -72,6 +75,10 @@ export default function KanbanTab({ projectId }: { projectId: number }) {
   const [fileCounts, setFileCounts] = useState<Map<number, number>>(new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // "Shopping list comes back as To Do on Sat 5 Dec": said when a repeating task is moved to Done.
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
   const detail = useDetailStack({ scope: 'kanban', onShow: (show) => setDetailOpen(show) });
   const loadId = useRef(0);
 
@@ -85,7 +92,7 @@ export default function KanbanTab({ projectId }: { projectId: number }) {
   /** Right-click a card: everything you'd otherwise drag/double-click for. */
   const cardMenu = (task: Task): MenuItem[] => [
     { label: 'Open', icon: '↗', onClick: () => openTask(task) },
-    { label: 'Open in new window', icon: '⧉', onClick: () => void openTaskWindow(task.id, task.project_id, task.title) },
+    { label: 'Open in new window', icon: '⧉', onClick: () => void openTaskWindow(task.id, task.project_id, task.title, task.workspaceId) },
     { label: 'Set as active task', icon: '⏱', onClick: () => setActiveTask(task) },
     {
       label: 'Move to', icon: '➜',
@@ -205,6 +212,12 @@ export default function KanbanTab({ projectId }: { projectId: number }) {
     try {
       const updated = await updateTaskStatus(taskId, to);
       setTasks((ts) => ts.map((t) => (t.id === taskId ? { ...t, status: updated.status } : t)));
+      const said = updated.status === 'Done' ? doneNotice(updated) : null;
+      if (said) {
+        setNotice(said);
+        window.clearTimeout(noticeTimer.current);
+        noticeTimer.current = window.setTimeout(() => setNotice(null), 6000);
+      }
     } catch (e) {
       setTasks(prev);
       setError(e instanceof Error ? e.message : String(e));
@@ -369,6 +382,9 @@ export default function KanbanTab({ projectId }: { projectId: number }) {
         {error && (
           <div className="mx-5 mt-3 px-3 py-2 bg-error/10 border border-error/30 text-error rounded text-sm">{error}</div>
         )}
+        {notice && (
+          <div role="status" className="mx-5 mt-3 px-3 py-2 g-plain text-text text-sm">↻ {notice}</div>
+        )}
 
         <ScrollArea direction="horizontal" className="flex-1 bg-mantle">
           {/* Four columns that share the width (wider on an ultrawide) and
@@ -410,7 +426,7 @@ export default function KanbanTab({ projectId }: { projectId: number }) {
                       const nFiles = fileCounts.get(task.id) ?? 0;
                       const area = cardFields.has('area') && task.area_id ? areaName(task.area_id) : undefined;
                       const pri = cardFields.has('priority') && task.priority !== 'Medium';
-                      const hasTags = pri || area || (cardFields.has('prefix') && task.prefix) || due || (cardFields.has('cost') && task.cost != null);
+                      const hasTags = pri || area || (cardFields.has('prefix') && task.prefix) || due || repeats(task) || (cardFields.has('cost') && task.cost != null);
                       return (
                         <div
                           key={task.id}
@@ -418,6 +434,8 @@ export default function KanbanTab({ projectId }: { projectId: number }) {
                           onPointerMove={onCardPointerMove}
                           onPointerUp={onCardPointerUp}
                           onClick={() => openTask(task)}
+                          data-leap={task.title}
+                          {...itemMark('task', task.id, task.workspaceId)}
                           onDoubleClick={() => setActiveTask(task)}
                           onContextMenu={(e) => menu.open(e, cardMenu(task))}
                           className={`flex flex-col gap-2.5 px-3.5 py-3 rounded bg-base border cursor-pointer transition-colors touch-none select-none ${
@@ -440,6 +458,7 @@ export default function KanbanTab({ projectId }: { projectId: number }) {
                                 <span className="g-tag font-mono">{task.prefix}</span>
                               )}
                               {due && <span className={due.cls}>{due.late ? `⚠ ${due.label}` : due.label}</span>}
+                              <RepeatMark task={task} />
                               {cardFields.has('cost') && task.cost != null && (
                                 <span className="g-tag">{fmtCost(task.cost, task.currency)}</span>
                               )}

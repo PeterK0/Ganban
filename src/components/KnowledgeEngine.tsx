@@ -2,30 +2,40 @@
 // Without it those calls fail; these pieces let a screen say "not set up" calmly instead.
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { getKnowledgeEngineSetUp, hasDaemon, KNOWLEDGE_ENGINE_CHANGED } from '../lib/daemon';
+import { KNOWLEDGE_ENGINE_CHANGED } from '../lib/daemon';
+import { useHostApi, useHostWorkspace, type HostApi } from '../lib/hostApi';
 import { hasHostControls } from '../lib/shell';
 import { openSettings } from '../lib/settingsNav';
 import { TabIcon, type TabIconName } from './icons/TabIcon';
 
-// One question per page, shared by every screen that asks; asked again after an AI Engines change.
-let answer: Promise<boolean> | null = null;
-const ask = () =>
-  (answer ??= getKnowledgeEngineSetUp().catch((e) => {
-    answer = null;
-    throw e;
-  }));
+// One question per page and host, shared by every screen that asks; asked again after an AI
+// Engines change. '' is whichever host is active (outside an editor bound to its item's host).
+const answers = new Map<string, Promise<boolean>>();
+const ask = (key: string, api: HostApi) => {
+  let a = answers.get(key);
+  if (!a) {
+    a = api.getKnowledgeEngineSetUp().catch((e) => {
+      answers.delete(key);
+      throw e;
+    });
+    answers.set(key, a);
+  }
+  return a;
+};
 
 /** Whether the host has the knowledge engine set up: `null` while unknown (still asking,
  * no host, or a host too old to say), so callers keep their old behaviour then. */
 export function useKnowledgeEngine(): boolean | null {
   const [setUp, setSetUp] = useState<boolean | null>(null);
+  const key = useHostWorkspace() ?? '';
+  const api = useHostApi();
   useEffect(() => {
-    if (!hasDaemon()) return;
+    if (!api.hasDaemon()) return;
     let live = true;
     // A failed ask keeps the last answer.
-    const update = () => void ask().then((v) => live && setSetUp(v), () => {});
+    const update = () => void ask(key, api).then((v) => live && setSetUp(v), () => {});
     const changed = () => {
-      answer = null;
+      answers.clear();
       update();
     };
     update();
@@ -34,7 +44,7 @@ export function useKnowledgeEngine(): boolean | null {
       live = false;
       window.removeEventListener(KNOWLEDGE_ENGINE_CHANGED, changed);
     };
-  }, []);
+  }, [key, api]);
   return setUp;
 }
 

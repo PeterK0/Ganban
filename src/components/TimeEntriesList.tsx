@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { deleteTimeEntry, getTimeCorrelation, type TimeCorrelation } from '../lib/api';
+import type { TimeCorrelation } from '../lib/api';
 import type { TimeEntry } from '../types';
+import { useHostApi } from '../lib/hostApi';
 
 interface TimeEntriesListProps {
   entries: TimeEntry[];
@@ -19,6 +20,7 @@ function hm(seconds: number): string {
  * 14-day strip of paired bars. Widths are CSS percentages (heights are the
  * WKWebView trap). */
 function FocusVsAgents({ projectId }: { projectId: number }) {
+  const { getTimeCorrelation } = useHostApi();
   const [corr, setCorr] = useState<TimeCorrelation | null>(null);
   useEffect(() => {
     let alive = true;
@@ -62,6 +64,7 @@ export default function TimeEntriesList({
   onEntriesChange,
   projectId,
 }: TimeEntriesListProps) {
+  const { deleteTimeEntry } = useHostApi();
   const handleDelete = async (entryId: number) => {
     try {
       console.log('Deleting time entry:', entryId);

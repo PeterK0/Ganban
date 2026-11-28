@@ -7,6 +7,7 @@
 //     series starts on the day with the change.
 //   - "All events": the master itself.
 import { deleteEvent, getEvent, setEventDone, updateEvent } from './api';
+import { hostNow } from './daemon';
 import { copyEvent, localDay, movedEventDate } from './eventCopy';
 import { addExdates, endRuleAt, parseExdates, splitRule } from './recur.pure';
 import type { CreateEventInput, Event } from '../types';
@@ -23,14 +24,19 @@ const dayBefore = (day: string) => {
   return localDay(new Date(y, m - 1, d - 1));
 };
 
+// Each function below makes several requests, with awaits between them: it takes its host
+// at entry (hostNow) and sends every later request there, so a workspace switch in between
+// can't write half a change onto another host's event with the same id.
+
 /** The series as stored now: a list or an editor may hold an older copy (or a
  * day's display clone), and a skip written over a stale one would undo another. */
 const fresh = async (master: Event): Promise<Event> => (await getEvent(master.id).catch(() => null)) ?? master;
 
 /** Skip `days` of the series. */
 export const skipDays = async (master: Event, days: string[]) => {
+  const on = hostNow();
   const m = await fresh(master);
-  return updateEvent(m.id, { exdates: addExdates(m.exdates, ...days) || null });
+  return on(() => updateEvent(m.id, { exdates: addExdates(m.exdates, ...days) || null }));
 };
 
 /**
@@ -38,14 +44,15 @@ export const skipDays = async (master: Event, days: string[]) => {
  * the day's place, and the series skips the day. Returns the copy.
  */
 export async function detachDay(master: Event, day: string, change: Partial<CreateEventInput> = {}): Promise<Event> {
+  const on = hostNow();
   const { event } = await copyEvent(master, {
     day,
     as: { event_date: movedEventDate(master, day), rrule: null, exdates: null, series_id: master.id, ...change },
   });
   try {
-    await skipDays(master, [day]);
+    await on(() => skipDays(master, [day]));
   } catch (e) {
-    await deleteEvent(event.id).catch(() => {}); // the day isn't doubled
+    await on(() => deleteEvent(event.id)).catch(() => {}); // the day isn't doubled
     throw e;
   }
   return event;
@@ -58,12 +65,13 @@ export async function detachDay(master: Event, day: string, change: Partial<Crea
  * before `day`: then the whole series is "this and following", so change the master.
  */
 export async function splitAt(stale: Event, day: string, change: Partial<CreateEventInput> = {}): Promise<Event | null> {
+  const on = hostNow();
   const master = await fresh(stale);
   if (!master.rrule) return null;
   const { head, tail } = splitRule(master.rrule, new Date(master.event_date), day);
   if (!head) return null;
   const skipped = parseExdates(master.exdates);
-  const { event } = await copyEvent(master, {
+  const { event } = await on(() => copyEvent(master, {
     day,
     as: {
       event_date: movedEventDate(master, day),
@@ -71,8 +79,8 @@ export async function splitAt(stale: Event, day: string, change: Partial<CreateE
       exdates: skipped.filter((d) => d >= day).join(',') || null,
       ...change,
     },
-  });
-  await updateEvent(master.id, { rrule: head, exdates: skipped.filter((d) => d < day).join(',') || null });
+  }));
+  await on(() => updateEvent(master.id, { rrule: head, exdates: skipped.filter((d) => d < day).join(',') || null }));
   return event;
 }
 
@@ -87,20 +95,21 @@ export async function endSeriesOn(master: Event, day: string): Promise<void> {
 
 /** Delete days of a series as `scope` says. `days` are the picked days of this master. */
 export async function deleteDays(stale: Event, days: string[], scope: SeriesScope): Promise<void> {
+  const on = hostNow();
   const master = scope === 'following' ? await fresh(stale) : stale;
   if (scope === 'this') {
-    await skipDays(master, days);
+    await on(() => skipDays(master, days));
     return;
   }
   if (scope === 'following' && master.rrule) {
     const first = [...days].sort()[0];
     const { head } = splitRule(master.rrule, new Date(master.event_date), first);
     if (head) {
-      await endSeriesOn(master, dayBefore(first));
+      await on(() => endSeriesOn(master, dayBefore(first)));
       return;
     }
   }
-  await deleteEvent(master.id);
+  await on(() => deleteEvent(master.id));
 }
 
 /**
@@ -109,19 +118,20 @@ export async function deleteDays(stale: Event, days: string[], scope: SeriesScop
  * Returns the events that now carry the mark.
  */
 export async function markDays(master: Event, days: string[], done: boolean, scope: SeriesScope): Promise<Event[]> {
+  const on = hostNow();
   if (scope === 'this') {
     const out: Event[] = [];
     for (const day of [...days].sort()) {
-      const copy = await detachDay(master, day); // re-reads the series: the skips add up
-      out.push(await setEventDone(copy.id, done));
+      const copy = await on(() => detachDay(master, day)); // re-reads the series: the skips add up
+      out.push(await on(() => setEventDone(copy.id, done)));
     }
     return out;
   }
   if (scope === 'following') {
     const series = await splitAt(master, [...days].sort()[0]);
-    if (series) return [await setEventDone(series.id, done)];
+    if (series) return [await on(() => setEventDone(series.id, done))];
   }
-  return [await setEventDone(master.id, done)];
+  return [await on(() => setEventDone(master.id, done))];
 }
 
 /** A picked day of an event: the stored event (a series' master) and the day. */
@@ -151,14 +161,14 @@ export async function applyToDays(
   what: { delete: true } | { done: boolean },
   ask: () => Promise<SeriesScope | null>,
 ): Promise<{ changed: number; failed: number } | null> {
+  const on = hostNow(); // the days are of the host the picks were read from, even after the question
   const groups = byMaster(picks);
   const scope = groups.some((g) => g.master.rrule) ? await ask() : 'all';
   if (!scope) return null;
   const results = await Promise.allSettled(
-    groups.map(async ({ master, days }) => {
+    groups.map(({ master, days }) => {
       const s: SeriesScope = master.rrule ? scope : 'all';
-      if ('delete' in what) await deleteDays(master, days, s);
-      else await markDays(master, days, what.done, s);
+      return on(() => ('delete' in what ? deleteDays(master, days, s) : markDays(master, days, what.done, s)));
     }),
   );
   const failed = results.filter((r) => r.status === 'rejected').length;

@@ -9,23 +9,23 @@
 // closed) is kept on the device as a draft and settled the next time the task
 // opens.
 import type { Task, UpdateTaskInput } from '../types';
-import { formFromTask, formToUpdate, type TaskForm } from './taskForm';
+import { formFromTask, formToUpdate, keepHostRule, type TaskForm } from './taskForm';
 import { TASK_CHANGED, hostErrorCode, hostErrorCurrent } from './hostError.pure';
 
 export type FormField = keyof TaskForm;
 
-const FIELDS: FormField[] = ['title', 'description', 'status', 'priority', 'prefix', 'cost', 'currency', 'deadline', 'areaId'];
+const FIELDS: FormField[] = ['title', 'description', 'status', 'priority', 'prefix', 'cost', 'currency', 'deadline', 'areaId', 'repeat'];
 
 /** The fields as the notice names them. */
 export const FIELD_LABELS: Record<FormField, string> = {
   title: 'Title', description: 'Description', status: 'Status', priority: 'Priority', prefix: 'Prefix',
-  cost: 'Cost', currency: 'Currency', deadline: 'Deadline', areaId: 'Area',
+  cost: 'Cost', currency: 'Currency', deadline: 'Deadline', areaId: 'Area', repeat: 'Repeat',
 };
 
 /** The save's key for each form field. */
 const INPUT_KEY: Record<FormField, keyof UpdateTaskInput> = {
   title: 'title', description: 'description', status: 'status', priority: 'priority', prefix: 'prefix',
-  cost: 'cost', currency: 'currency', deadline: 'deadline', areaId: 'area_id',
+  cost: 'cost', currency: 'currency', deadline: 'deadline', areaId: 'area_id', repeat: 'repeat',
 };
 
 export type Resolution =
@@ -111,7 +111,7 @@ export async function saveFormChecked(
   toInput: (f: TaskForm) => UpdateTaskInput = formToUpdate,
 ): Promise<Task> {
   const baseForm = formFromTask(base);
-  let input = toInput(form);
+  let input = keepHostRule(toInput(form), baseForm, form);
   let stamp = base.updated_at;
   for (let tries = 0; ; tries++) {
     try {
