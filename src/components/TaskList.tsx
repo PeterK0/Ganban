@@ -312,6 +312,7 @@ export default function TaskList() {
             <span className="text-xs text-[color:var(--g-mut)] tabular-nums shrink-0">{filteredTasks.length}</span>
             <button
               onClick={() => setEditorHidden((v) => !v)}
+              data-kb="editor-toggle"
               className="g-iconbtn !w-8 !h-8"
               title={editorHidden ? 'Show the editor' : 'Hide the editor'}
             >
@@ -349,7 +350,7 @@ export default function TaskList() {
             {filtersOpen && filterPos && createPortal(
               <>
                 {/* click-away backdrop */}
-                <div className="fixed inset-0 z-40" onClick={() => setFiltersOpen(false)} />
+                <div className="fixed inset-0 z-40" onClick={() => setFiltersOpen(false)} data-dismiss />
                 <div
                   className="g-card fixed z-50 shadow-xl px-4 pt-4 pb-4 space-y-3 overflow-y-auto"
                   style={{ left: filterPos.left, top: filterPos.top, width: filterPos.width, maxHeight: filterPos.maxHeight }}
@@ -533,12 +534,22 @@ export default function TaskList() {
       {/* EDITOR: fills the window (the split is container-measured), overflow-
           contained so a wide pasted table can never push the app sideways.
           Collapsible: ✕ saves + hides it; the task list gets the full width. */}
+      {/* Hidden with something open: say so, and how to bring it back (the space would
+          otherwise be blank, and the key that hid it shows nothing). */}
+      {editorHidden && detail.current && (
+        <div className="flex-1 min-w-0 flex items-center justify-center bg-base px-6 text-center">
+          <p className="text-sm text-subtext-0">
+            The editor is hidden. Show it with the arrow above the list, or press e when keyboard shortcuts are on.
+          </p>
+        </div>
+      )}
       <div className={`flex-1 min-w-0 overflow-hidden bg-base transition-all duration-200 ${editorHidden ? 'w-0 flex-none' : ''}`}>
         <div className="h-full min-w-0">
           <DetailPane
             controller={detail}
             taskPage
             onChanged={refreshTasks}
+            hidden={editorHidden}
             onClose={() => setEditorHidden(true)}
             emptyHint="Pick a task on the left — or create one with +."
           />

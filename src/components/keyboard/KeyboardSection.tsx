@@ -5,6 +5,7 @@
 import { DecoHeading } from '../gilt';
 import { DEFAULT_SETTINGS, keymapOf } from '../../lib/keymap.pure';
 import ShortcutList, { Keys } from './ShortcutList';
+import VimKeysList from './vim/VimKeysList';
 import { setKeyboardSettings, useKeyboardSettings } from './settings';
 
 export default function KeyboardSection() {
@@ -36,6 +37,31 @@ export default function KeyboardSection() {
             <span className="g-tog-k" />
           </button>
         </div>
+        <div className="g-togrow mt-4">
+          <span id="kb-vim" className="flex-1 min-w-0">
+            <span className="block font-semibold text-text">Vim keys in text fields</span>
+            <span className="block text-sm text-subtext-0">
+              In a description, a comment, a note or a chat box: a field starts in Insert, so typing works as
+              always. <Keys keys={['Esc']} /> gives Normal mode, <Keys keys={['Esc']} /> again leaves the field. A
+              mark in the field's corner shows the mode. One-line boxes stay plain. On this device only.
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setKeyboardSettings({ ...settings, vim: !settings.vim })}
+            role="switch"
+            aria-checked={settings.vim === true}
+            aria-labelledby="kb-vim"
+            className="g-tog"
+          >
+            <span className="g-tog-k" />
+          </button>
+        </div>
+        {settings.vim && (
+          <div className="mt-4">
+            <VimKeysList />
+          </div>
+        )}
       </div>
       <div className="g-card p-5 space-y-4">
         <div className="flex items-center gap-3">
@@ -45,7 +71,7 @@ export default function KeyboardSection() {
           </p>
           <button
             type="button"
-            onClick={() => setKeyboardSettings({ ...DEFAULT_SETTINGS, on: settings.on })}
+            onClick={() => setKeyboardSettings({ ...DEFAULT_SETTINGS, on: settings.on, vim: settings.vim })}
             disabled={!changed}
             className="g-btn g-btn-ghost"
           >

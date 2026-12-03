@@ -6,7 +6,8 @@ import { useDetailStack, type DetailStackOptions, type DetailTarget } from './us
  * (lib/workspaceData); an untagged one (a linked item an editor opened) came from the active
  * host, so null: it stays where it is. */
 export function targetWorkspace(t: DetailTarget): string | null {
-  if (t.kind === 'day') return null;
+  // A file is read from its own host whatever is active (the viewer binds to `file.ws`).
+  if (t.kind === 'day' || t.kind === 'file') return null;
   const item = t.kind === 'task' ? t.task : t.kind === 'event' ? t.event : t.project;
   return item.workspaceId ?? null;
 }
@@ -46,7 +47,7 @@ export function useHostBoundPane(opts: DetailStackOptions) {
     () =>
       onWorkspaceSwitch((_from, to) => {
         const cur = detailRef.current.current;
-        if (!cur || cur.kind === 'day' || paneWs.current === to) return;
+        if (!cur || cur.kind === 'day' || cur.kind === 'file' || paneWs.current === to) return;
         if (cur.kind === 'task') flush.current?.().catch((e) => console.warn('Save on workspace switch failed:', e));
         if (!following.current) detailRef.current.close();
       }),

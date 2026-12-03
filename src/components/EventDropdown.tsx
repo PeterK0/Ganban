@@ -170,7 +170,7 @@ function EventRow({ event, onChanged }: { event: Event; onChanged: () => void })
 
       {/* Inline edit form */}
       {editing && (
-        <div className="px-2 pb-2 pt-1 space-y-2">
+        <div className="px-2 pb-2 pt-1 space-y-2" data-unsent>
           <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Title" className={fieldClass} />
           <label className="flex items-center gap-2 text-xs text-subtext-1">
             <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />
@@ -360,6 +360,9 @@ export default function EventDropdown({ isOpen, onClose, onNavigateToCalendar, d
       <div
         className="fixed inset-0 z-40"
         onClick={onClose}
+        // A click-away backdrop: the keyboard's leap and go-to keys press it as a click away
+        // would (components/keyboard/dom.ts), unless an edit below is unsent (data-unsent).
+        data-dismiss
       />
 
       {/* Dropdown — anchored to the right since the trigger now lives in the

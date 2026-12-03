@@ -13,6 +13,8 @@ mod daemon_control;
 #[cfg(desktop)]
 mod demo;
 #[cfg(desktop)]
+mod file_relay;
+#[cfg(desktop)]
 mod file_sync;
 #[cfg(desktop)]
 mod members;
@@ -84,6 +86,10 @@ pub fn run() {
     let builder = {
         use tauri::Manager;
         builder
+            // Video and audio from another host play through the shell (file_relay.rs).
+            .register_asynchronous_uri_scheme_protocol(file_relay::SCHEME, |ctx, request, responder| {
+                file_relay::handle(ctx.app_handle().clone(), request, responder)
+            })
             .setup(move |app| {
                 app.manage(app_update::AppUpdate::new(
                     update_channel.clone(),
@@ -113,6 +119,8 @@ pub fn run() {
                 app.manage(file_sync::UploadSessions::default());
                 // Uploads streamed from disk (file_sync::daemon_upload_from_disk).
                 app.manage(file_sync::DiskUploads::default());
+                // The hosts the file relay may reach (file_relay.rs).
+                app.manage(file_relay::RelayHosts::default());
                 // Where shared files live: alongside the DB (<app_data_dir>/shared).
                 let storage_root = app
                     .path()
@@ -156,6 +164,8 @@ pub fn run() {
                 demo::page_capture_stop,
                 commands::get_storage_paths,
                 file_sync::sync_project_files,
+                file_relay::relay_set_hosts,
+                file_relay::relay_download,
                 file_sync::open_remote_file,
                 file_sync::daemon_http,
                 file_sync::daemon_http_stream,

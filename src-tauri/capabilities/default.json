@@ -1,13 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for all app windows (main + task/extra windows + a tab's own pop-out windows + pinned tabs' windows)",
+  "description": "Capability for all app windows (main + task/extra windows + a tab's own pop-out windows + pinned tabs' windows + a file's own window)",
   "windows": [
     "main",
     "task-*",
     "extra-*",
     "popout-*",
-    "pin-*"
+    "pin-*",
+    "file-*"
   ],
   "permissions": [
     "core:default",

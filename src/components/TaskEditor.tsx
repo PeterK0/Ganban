@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { hostApi, HostScope } from '../lib/hostApi';
+import { useOpenFile } from '../lib/openFile';
 import AssigneePicker from './AssigneePicker';
 import { openTaskWindow } from '../lib/windows';
 import { useAppStore } from '../store/appStore';
@@ -215,6 +216,17 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
   const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
   const [isDescriptionModalOpen, setIsDescriptionModalOpen] = useState(false);
   const [isDescriptionPreview, setIsDescriptionPreview] = useState(!!seedTask?.description?.trim());
+  // Leaving the preview by a click or a leap (not by opening another task): the cursor goes into
+  // the description, at its end, ready to type.
+  const focusDescription = useRef(false);
+  useEffect(() => {
+    if (isDescriptionPreview || !focusDescription.current) return;
+    focusDescription.current = false;
+    const ta = descriptionRef.current;
+    if (!ta) return;
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+  }, [isDescriptionPreview]);
   // "More details": remembered per device, default closed; a just-created
   // task opens closed whatever the preference says.
   const [moreOpen, setMoreOpen] = useState(() => !!task && !isFreshTask(task) && storedMoreOpen());
@@ -740,10 +752,23 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
     window.addEventListener('ganban:show-comments', onShow);
     return () => window.removeEventListener('ganban:show-comments', onShow);
   }, [task?.id]);
-  const handleDescriptionFileOpen = useCallback((id: number) => {
-    setHighlightedFileId(id);
-    setActiveTab('files');
-  }, []);
+  // A /files/<id> link in the description opens the file in the viewer (lib/openFile), in
+  // this pane; one the host has no copy of is shown in the Files tab instead.
+  const openFileInApp = useOpenFile();
+  const attachmentsRef = useRef(fileAttachments);
+  attachmentsRef.current = fileAttachments;
+  const handleDescriptionFileOpen = useCallback(
+    (id: number) => {
+      const a = attachmentsRef.current.find((x) => x.id === id);
+      if (a?.is_shared) {
+        openFileInApp({ ws: hostWs, kind: 'attachment', id, name: a.file_name, type: a.file_type, size: a.storage_size || a.file_size || null });
+        return;
+      }
+      setHighlightedFileId(id);
+      setActiveTab('files');
+    },
+    [openFileInApp, hostWs],
+  );
   useEffect(() => {
     if (highlightedFileId == null) return;
     // The browser opens the file's folder, selects it and scrolls to it; the
@@ -1297,7 +1322,11 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
                     </button>
                     <button
                       type="button"
-                      onClick={() => { setEditMinHeight(null); setIsDescriptionPreview((v) => !v); }}
+                      onClick={() => {
+                        setEditMinHeight(null);
+                        if (isDescriptionPreview) focusDescription.current = true;
+                        setIsDescriptionPreview((v) => !v);
+                      }}
                       className="g-lnk"
                       title={isDescriptionPreview ? 'Edit markdown' : 'Preview rendered markdown + images'}
                     >
@@ -1330,9 +1359,14 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
                       if (previewBoxRef.current) {
                         setEditMinHeight(previewBoxRef.current.offsetHeight);
                       }
+                      focusDescription.current = true;
                       setIsDescriptionPreview(false);
                     }}
                     title="Click to edit"
+                    // A leap target (components/keyboard): its label puts the cursor in the
+                    // description, ready to type; the links in it stay targets of their own.
+                    data-leap="Description"
+                    data-leap-inner
                   >
                     {description.trim() ? (
                       <MarkdownPreview content={description} onFileOpen={handleDescriptionFileOpen} />
@@ -1430,6 +1464,7 @@ export default function TaskEditor({ task, onSave, onDelete, width = 384, fill =
                       maxHeight: page ? '46rem' : isDescriptionExpanded ? '40rem' : '24rem',
                     }}
                     placeholder="Supports markdown — paste an image to embed it, or type /file to link an attachment"
+                    aria-label="Description"
                     className="g-read block w-full px-[18px] py-4 bg-transparent focus:outline-none text-text leading-relaxed resize-none"
                   />
                     {filePicker?.open && fileAttachments.length > 0 && (

@@ -15,6 +15,16 @@ export function onBeforeRestart(fn: Flush): () => void {
   return () => flushes.delete(fn);
 }
 
+/** A question before a desktop window closes (the file viewer's unsaved edit): false keeps it open. */
+type CloseGuard = () => Promise<boolean>;
+const guards = new Set<CloseGuard>();
+
+/** Ask before this desktop window closes. Returns the unregister. */
+export function onCloseGuard(fn: CloseGuard): () => void {
+  guards.add(fn);
+  return () => guards.delete(fn);
+}
+
 /** How long a desktop window's close waits for its saves. */
 const CLOSE_WAIT_MS = 3000;
 
@@ -40,7 +50,14 @@ export async function installUnloadFlush(): Promise<void> {
     const { getCurrentWindow } = await import('@tauri-apps/api/window');
     // The window closes once this resolves (the API destroys it then), so it
     // must always resolve: a throw here would leave the window open.
-    await getCurrentWindow().onCloseRequested(async () => {
+    await getCurrentWindow().onCloseRequested(async (e) => {
+      try {
+        for (const g of guards) {
+          if (!(await g().catch(() => true))) return e.preventDefault();
+        }
+      } catch {
+        /* close anyway */
+      }
       try {
         await Promise.race([runLocal(), new Promise((r) => setTimeout(r, CLOSE_WAIT_MS))]);
       } catch {

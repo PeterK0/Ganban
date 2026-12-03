@@ -811,6 +811,7 @@ export default function CalendarView({ scopeProjectId }: { scopeProjectId?: numb
               />
               <button
                 onClick={() => setDetailHidden((v) => !v)}
+                data-kb="editor-toggle"
                 className="g-btn g-btn-ghost g-btn-sm"
                 title={detailHidden ? 'Show the detail panel' : 'Hide the detail panel'}
               >
@@ -1231,6 +1232,7 @@ export default function CalendarView({ scopeProjectId }: { scopeProjectId?: numb
         <DetailPane
           controller={detail}
           onChanged={loadEvents}
+          hidden={detailHidden}
           onClose={() => setDetailHidden(true)}
           emptyHint="Select an event to view it here. Its linked tasks open in place — use the ‹ › buttons to go back."
         />

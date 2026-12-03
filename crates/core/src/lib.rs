@@ -14,6 +14,7 @@ pub mod auth;
 pub mod db;
 pub mod domain_events;
 pub mod error;
+pub mod file_text;
 pub mod finance;
 pub mod fuzzy;
 pub mod ics;

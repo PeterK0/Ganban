@@ -12,7 +12,7 @@
 
 import { abortError, isAbortError, trackUpload } from "./uploads";
 import type { Project, Task, CalendarSubscription, CalendarSyncResult } from "../types";
-import { notify, updateNotif } from "../store/notifications";
+import { notify, updateNotif, useNotifications } from "../store/notifications";
 
 const DAEMON_URL_KEY = "ganban-daemon-url";
 const DEVICE_TOKEN_KEY = "ganban-device-token";
@@ -2671,7 +2671,7 @@ export async function uploadEventFile(
 
 /** Save an event file via the browser/webview. */
 export async function downloadEventFile(id: number, fileName: string): Promise<void> {
-  await deliverDownload(`/event-files/${id}`, fileName);
+  await deliverDownload(`/event-files/${id}`, fileName, { kind: "event", id });
 }
 
 /** Open an event file in the OS default app (download fallback off-desktop). */
@@ -2870,7 +2870,7 @@ export function subscribeDataPulse(
 
 /** Fetch a shared attachment (with auth) and save it via the browser/webview. */
 export async function downloadSharedFile(id: number, fileName: string): Promise<void> {
-  await deliverDownload(`/files/${id}`, fileName);
+  await deliverDownload(`/files/${id}`, fileName, { kind: "attachment", id });
 }
 
 /** A file stored on the host against a project (not a task). Bytes live only on
@@ -3239,16 +3239,47 @@ export function downloadBlob(fileName: string, blob: Blob): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function deliverDownload(urlPath: string, fileName: string): Promise<void> {
+/** A short-lived URL for one stored file on `tp`'s host (a ticket: that file, this user,
+ * minutes), or null from a host too old to make one. Any other refusal is thrown. */
+async function fileTicketUrl(tp: Transport, base: string, file: { kind: string; id: number }): Promise<string | null> {
+  try {
+    const body = JSON.stringify({ command: "get_file_ticket", args: { kind: file.kind, id: file.id } });
+    const r = await withTransport(tp, () => daemonFetch<{ url: string }>("/invoke", { method: "POST", body }));
+    return `${base}${r.url}`;
+  } catch (e) {
+    if (e instanceof DaemonError && e.status === 404 && /unknown command/i.test(e.message)) return null;
+    throw e;
+  }
+}
+
+/** Save a stored file. A browser and the phone hand a ticket URL to the browser's own
+ * downloads, and the desktop app asks where and has its shell stream it there
+ * (lib/fileRelay), so a large file goes to disk instead of filling memory. `file` names it
+ * for the ticket; without one, or from a host too old for tickets, it's fetched whole. */
+async function deliverDownload(urlPath: string, fileName: string, file?: { kind: string; id: number }): Promise<void> {
   const tp = currentTransport();
   const base = effectiveBaseUrl(tp);
   if (!base) throw new DaemonError(tp.gone ? GONE_MESSAGE : "Not connected to a daemon.");
   const token = tp.token;
   const nid = notify({ kind: "progress", category: "system", title: `Downloading ${fileName}…` });
   try {
+    if (isWebClient() && !isMobilePlatform() && file) {
+      const url = await fileTicketUrl(tp, base, file);
+      if (url) {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        updateNotif(nid, { kind: "success", title: `Downloading ${fileName}`, body: "Saving via your browser's downloads." });
+        return;
+      }
+    }
     if (isMobilePlatform()) {
       const sep = urlPath.includes("?") ? "&" : "?";
-      const url = `${base}${urlPath}${sep}token=${token ?? ""}`;
+      const ticketed = file ? await fileTicketUrl(tp, base, file) : null;
+      const url = ticketed ?? `${base}${urlPath}${sep}token=${token ?? ""}`;
       // Installed app (Tauri): hand the URL to the system browser, which saves it
       // natively. A plain mobile browser (the touch UI served over the tailnet)
       // has no Tauri runtime, so openUrl would throw — there, just navigate to the
@@ -3268,6 +3299,20 @@ async function deliverDownload(urlPath: string, fileName: string): Promise<void>
       updateNotif(nid, { kind: "success", title: `Opening ${fileName}`, body: "Saving via your browser's downloads." });
       return;
     }
+    if (isTauri() && file) {
+      // The desktop app: the shell streams it to the place chosen, never through memory.
+      const url = await fileTicketUrl(tp, base, file);
+      if (url) {
+        const { relayDownload } = await import("./fileRelay");
+        const { fmtBytes } = await import("./uploads");
+        const saved = await relayDownload(url, fileName, (got, total) =>
+          updateNotif(nid, { body: total ? `${fmtBytes(got)} of ${fmtBytes(total)}` : fmtBytes(got) }),
+        );
+        if (!saved) useNotifications.getState().dismiss(nid);
+        else updateNotif(nid, { kind: "success", title: `Downloaded ${fileName}`, body: saved.path });
+        return;
+      }
+    }
     const headers: Record<string, string> = {};
     if (token) headers["authorization"] = `Bearer ${token}`;
     const res = await streamFetch(`${base}${urlPath}`, { headers }, 0);
@@ -3283,7 +3328,7 @@ async function deliverDownload(urlPath: string, fileName: string): Promise<void>
 }
 
 export async function downloadProjectFile(fileId: number, fileName: string): Promise<void> {
-  await deliverDownload(`/projects/files/${fileId}/download`, fileName);
+  await deliverDownload(`/projects/files/${fileId}/download`, fileName, { kind: "project", id: fileId });
 }
 
 /** Open a daemon file in the OS default app (desktop). Streams it to a temp file

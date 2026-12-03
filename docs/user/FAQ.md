@@ -23,6 +23,7 @@ The screenshots use made-up sample data.
 13. [Can I build my own tab?](#13-can-i-build-my-own-tab)
 14. [Can the AI change my data on its own?](#14-can-the-ai-change-my-data-on-its-own)
 15. [How do I change the look?](#15-how-do-i-change-the-look)
+16. [How do I open a file inside Ganban?](#16-how-do-i-open-a-file-inside-ganban)
 
 ---
 
@@ -242,3 +243,17 @@ one. Under **Interface** you can also switch between the desktop and the touch l
 ![Settings → Design in Catppuccin Mocha](../img/faq/design-mocha.png)
 
 ![The same screen in Catppuccin Latte](../img/faq/design-latte.png)
+
+## 16. How do I open a file inside Ganban?
+
+Double-click it (or select it and press Enter, or pick **Open**) in a project's **Files** tab, a task's or an event's
+files, or click a file's link in a description or a comment. It opens in the side pane, which you can widen, or fill
+the view with the ⤢ button. On the desktop app the ↗ button opens it in a window of its own, so a video keeps playing
+while you work.
+
+- **Markdown and text:** shown rendered or as source. **Edit** changes it in place; **Save** (or ⌘/Ctrl+Enter) writes
+  it back to the file. If someone changed the file meanwhile, you choose whose version to keep.
+- **Web pages:** shown sealed off from Ganban and the network, with scripts off. **Run scripts** turns them on for
+  that viewing. Only the one file shows: images or styles stored beside it don't load.
+- **PDFs, images, video and audio:** pages with zoom, an image at fit or full size, and the player with its speed.
+- **Anything else,** or a format this device can't play: **Download**, or on the desktop **Open with system app**.

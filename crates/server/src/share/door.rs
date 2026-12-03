@@ -450,7 +450,7 @@ pub(crate) fn parse_range(raw: Option<&str>, len: u64) -> Want {
 
 /// The range to send, honouring `If-Range`: a range is only served against the same
 /// version (the ETag, or the Last-Modified date).
-fn wanted(headers: &HeaderMap, len: u64, etag: &str, last_modified: &str) -> Want {
+pub(crate) fn wanted(headers: &HeaderMap, len: u64, etag: &str, last_modified: &str) -> Want {
     if let Some(cond) = headers.get(header::IF_RANGE).and_then(|v| v.to_str().ok()) {
         if cond.trim() != etag && cond.trim() != last_modified {
             return Want::Full;
@@ -459,12 +459,17 @@ fn wanted(headers: &HeaderMap, len: u64, etag: &str, last_modified: &str) -> Wan
     parse_range(headers.get(header::RANGE).and_then(|v| v.to_str().ok()), len)
 }
 
-fn http_date(unix: i64) -> String {
+pub(crate) fn http_date(unix: i64) -> String {
     chrono::DateTime::from_timestamp(unix, 0).unwrap_or_default().format("%a, %d %b %Y %H:%M:%S GMT").to_string()
 }
 
 /// `attachment; filename="…"; filename*=UTF-8''…` (RFC 6266 / 5987).
 fn disposition(name: &str) -> String {
+    content_disposition("attachment", name)
+}
+
+/// `<how>; filename="…"; filename*=UTF-8''…`, `how` being `attachment` or `inline`.
+pub(crate) fn content_disposition(how: &str, name: &str) -> String {
     let ascii: String = name
         .chars()
         .map(|c| if c.is_ascii_graphic() && !"\"\\<>:|?*".contains(c) || c == ' ' { c } else { '_' })
@@ -477,17 +482,19 @@ fn disposition(name: &str) -> String {
             enc.push_str(&format!("%{b:02X}"));
         }
     }
-    format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{enc}")
+    format!("{how}; filename=\"{ascii}\"; filename*=UTF-8''{enc}")
 }
 
 /// A response for `want` of a `len`-byte resource, with `body(start, end)` making the bytes.
-fn ranged(
+/// `disposition` is the whole `Content-Disposition` value.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn ranged(
     want: &Want,
     len: u64,
     etag: &str,
     last_modified: &str,
     content_type: &str,
-    filename: &str,
+    disposition: &str,
     body: impl FnOnce(u64, u64) -> Body,
 ) -> Response {
     let (status, start, end) = match *want {
@@ -516,7 +523,7 @@ fn ranged(
     set(h, header::ACCEPT_RANGES, "bytes".into());
     set(h, header::ETAG, etag.into());
     set(h, header::LAST_MODIFIED, last_modified.into());
-    set(h, header::CONTENT_DISPOSITION, disposition(filename));
+    set(h, header::CONTENT_DISPOSITION, disposition.into());
     set(h, header::CACHE_CONTROL, "private, no-transform".into());
     if status == StatusCode::PARTIAL_CONTENT {
         set(h, header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"));
@@ -526,7 +533,7 @@ fn ranged(
 
 /// Bytes `offset..offset+len` of a file, streamed from disk. A file that's shorter than
 /// expected ends the stream with an error (the client sees a broken download and resumes).
-fn file_stream(
+pub(crate) fn file_stream(
     path: PathBuf,
     offset: u64,
     len: u64,
@@ -651,7 +658,7 @@ async fn file_handler(
         );
     }
     let path = f.path.clone();
-    ranged(&want, len, &etag, &last_modified, "application/octet-stream", &f.row.name, |start, end| {
+    ranged(&want, len, &etag, &last_modified, "application/octet-stream", &disposition(&f.row.name), |start, end| {
         Body::from_stream(holding(slot, file_stream(path, start, end - start + 1)))
     })
 }
@@ -723,7 +730,7 @@ async fn zip_handler(
         );
     }
     let name = format!("{}.zip", super::clean_segment(&link.label));
-    ranged(&want, len, &etag, &last_modified, "application/zip", &name, move |start, end| {
+    ranged(&want, len, &etag, &last_modified, "application/zip", &disposition(&name), move |start, end| {
         Body::from_stream(holding(slot, zip_stream(layout, paths, start, end)))
     })
 }

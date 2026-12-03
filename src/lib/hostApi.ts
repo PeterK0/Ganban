@@ -20,14 +20,16 @@ import * as eventCopy from './eventCopy';
 import * as emoji from './emoji';
 import * as giphy from './giphy';
 import * as shell from './shell';
+import * as fileAccess from './fileAccess';
 import { onHost } from './workspaces';
 
 /** Every call of lib/api and lib/daemon, and of the helpers built on them (a series' day
- * edit, an event's copy, the custom emoji map, the GIF search, "Show in folder"), with the
+ * edit, an event's copy, the custom emoji map, the GIF search, "Show in folder", opening a
+ * stored file), with the
  * same names and types. scripts/test-host-bound.mjs lists the same modules. */
-export type HostApi = typeof api & typeof daemon & typeof eventSeries & typeof eventCopy & typeof emoji & typeof giphy & typeof shell;
+export type HostApi = typeof api & typeof daemon & typeof eventSeries & typeof eventCopy & typeof emoji & typeof giphy & typeof shell & typeof fileAccess;
 
-const modules = [api, daemon, eventSeries, eventCopy, emoji, giphy, shell] as unknown as Record<string, unknown>[];
+const modules = [api, daemon, eventSeries, eventCopy, emoji, giphy, shell, fileAccess] as unknown as Record<string, unknown>[];
 const lookup = (name: string): unknown => {
   for (const m of modules) if (name in m) return m[name];
   return undefined;

@@ -163,6 +163,18 @@ eq(await sent(), [A], 'a bound stream reaches its host');
 // Opening a file reads its credential after an await: it must be A's, not the active one's.
 await onA.openSharedFile(4, 'x.txt');
 eq(await sent(), [A], 'a bound open-in-app carries its host\'s credential');
+// Opening a file in place (lib/fileAccess): the ticket, the URL it makes, and the text calls.
+globalThis.__answer = (k) => ({
+  get_file_ticket: { status: 200, body: { url: '/files/4?ticket=t1', expiresIn: 600 } },
+  get_file_text: { status: 200, body: { text: 'hi', version: 'v1', size: 2, name: 'x.md', fileType: null } },
+  save_file_text: { status: 200, body: { version: 'v2', size: 3 } },
+})[k];
+const fileUrl = await onA.streamUrl({ kind: 'attachment', id: 4 });
+eq([fileUrl, await sent()], ['http://a.test/files/4?ticket=t1', [A]], 'a bound stream URL is a ticket from its host, for its host');
+await onA.readText({ kind: 'attachment', id: 4 });
+await onA.saveText({ kind: 'attachment', id: 4 }, 'hi!', 'v1');
+eq(await sent(), [A, A], 'a bound text read and save reach its host');
+globalThis.__answer = undefined;
 
 // --- Functions that make more than one request ------------------------------------------
 // Each starts on A; the active workspace becomes B after its first request goes out.
@@ -273,6 +285,7 @@ const q = (x) => W.windowWorkspace(new URLSearchParams(x));
 eq([q(''), q('join=abc')], [null, null], 'the main window is bound to nothing');
 eq(q('ws=' + b), b, 'a second app window is bound to the workspace it was opened in');
 eq([q('pane=task&ws=' + b), q('pane=tab&ws=' + b)], [b, b], 'a task or pinned tab window is bound to the workspace it names');
+eq(q('pane=file&kind=project&id=3&ws=' + b), b, "a file's window is bound to the file's workspace");
 eq(q('pane=task'), a, 'a task window that names none takes the one active as it opens');
 eq(q('pane=other&ws=' + b), null, 'another kind of pane window is not bound');
 W.bindWindowToWorkspace(a);

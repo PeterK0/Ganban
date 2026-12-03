@@ -8,17 +8,29 @@
 //   (what's inside it is not). Its value, when set, is the target's name (else its text).
 // - `data-leap-quiet` on a read-out that does little (the top bar's counts, host stats, clock) or a
 //   pure collapse toggle: not a target, so the labels stay calm (Tab still reaches it).
-// - `data-side-pane` on a task or event docked beside a list (DetailPane): leap's "here".
+// - `data-leap-inner` with `data-leap`: a target whose inside keeps targets of its own (the task's
+//   description: its label starts editing, its links stay links).
+// - `data-side-pane` on a task or event docked beside a list (DetailPane): leap's "here" when
+//   no other pane was chosen. `data-kb-pane="sidebar"` on the sidebar and `data-kb-main` on the
+//   content are the other panes Ctrl+w moves between; the one you're in has `data-kb-here`.
+// - `data-dismiss` on a popover's click-away backdrop: what's behind it is still labelled, and
+//   a leap there or a go-to key presses the backdrop first, as a click away would. Not while
+//   the page holds an unsent edit in a popover (`data-unsent`): that popover stays.
+// - `data-title-inset` on a bar whose left end holds the window's own controls (the Mac's
+//   traffic lights): no label goes there.
 // - `data-leap-skip` on what leap must not look into: canvases (the Atlas map, the Oracle
 //   canvas, PDF pages).
 // - `data-own-keys` on a view with its own single keys (the Oracle canvas): no single key acts
 //   while the focus is in it.
 // - `data-own-esc` on a field whose Esc is its own (the search box): Esc there does what it did.
-// - `data-kb="save" | "timer" | "new-task"` on the buttons Cmd/Ctrl+Enter, `t` and `n` press.
+// - `data-kb="save" | "timer" | "new-task" | "editor-toggle" | "pane-close"` on the buttons
+//   Cmd/Ctrl+Enter, `t`, `n`, `e` and Ctrl+w c press.
 // - `data-kb-main` on the main content: the scroll keys' area when nothing else is.
 
 import type { TypingFacts } from '../../lib/keymap.pure';
-import type { Rect } from '../../lib/leap.pure';
+import type { PaneId, Rect } from '../../lib/leap.pure';
+import { mainScroller, revealElement, shownRect } from '../../lib/scrollView';
+import { letterBox, revealLetter } from './vim/caret';
 
 export interface Target {
   el: HTMLElement;
@@ -54,19 +66,21 @@ export function scopeRoot(): HTMLElement {
 
 /**
  * Where leap looks: "f: here, f f: everywhere". Here is the innermost open thing: a dialog, an
- * open menu, the search's pane, or a task or event pane docked beside a list; with none, the
- * window. `wide` (the leader pressed twice) leaves a docked pane or the search's pane for the
- * whole window; a dialog or a menu stays, since nothing behind it can be used.
+ * open menu, the search's pane; else the pane you're in (herePane: the one Ctrl+w moved to, or
+ * a task or event pane docked beside a list); with none, the window. `wide` (the leader pressed
+ * twice) leaves a pane or the search's pane for the whole window; a dialog or a menu stays,
+ * since nothing behind it can be used. `exclude`: a part of the root that isn't here (the
+ * docked pane, when here is the content around it).
  */
-export function leapRoot(wide: boolean): { root: HTMLElement; canWiden: boolean } {
+export function leapRoot(wide: boolean): { root: HTMLElement; exclude: HTMLElement | null; canWiden: boolean } {
   const root = scopeRoot();
   if (root !== document.body) {
     const pane = root.matches('[data-search-pane]');
-    return { root: pane && wide ? document.body : root, canWiden: pane && !wide };
+    return { root: pane && wide ? document.body : root, exclude: null, canWiden: pane && !wide };
   }
-  if (wide) return { root, canWiden: false };
-  const panes = Array.from(document.querySelectorAll<HTMLElement>('[data-side-pane]')).filter(shown);
-  return panes.length ? { root: panes[panes.length - 1], canWiden: true } : { root, canWiden: false };
+  if (wide) return { root, exclude: null, canWiden: false };
+  const here = herePane();
+  return here ? { root: here.el, exclude: here.exclude, canWiden: true } : { root, exclude: null, canWiden: false };
 }
 
 const clean = (s: string | null | undefined): string => (s ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
@@ -126,9 +140,16 @@ function faded(el: HTMLElement, root: HTMLElement, cache: Map<Element, boolean>)
   return false;
 }
 
+/** What's on top at a point, looking through a popover's click-away backdrop (`data-dismiss`). */
+function topAt(x: number, y: number): Element | null {
+  const hit = document.elementFromPoint(x, y);
+  if (!hit || !hit.hasAttribute('data-dismiss')) return hit;
+  return document.elementsFromPoint(x, y).find((h) => !h.hasAttribute('data-dismiss')) ?? null;
+}
+
 /** Whether `el` is what's on top at a point inside it (not covered by something else). */
 function onTop(el: HTMLElement, x: number, y: number): boolean {
-  const hit = document.elementFromPoint(x, y);
+  const hit = topAt(x, y);
   return !!hit && (hit === el || el.contains(hit) || (hit instanceof HTMLLabelElement && hit.control === el));
 }
 
@@ -137,7 +158,7 @@ function onTop(el: HTMLElement, x: number, y: number): boolean {
  * covered, not off screen, not only shown on hover, not in a canvas, and inside a marked row
  * only the row.
  */
-export function collectTargets(root: HTMLElement = scopeRoot()): Target[] {
+export function collectTargets(root: HTMLElement = scopeRoot(), exclude: HTMLElement | null = null): Target[] {
   const out: Target[] = [];
   const cache = new Map<Element, boolean>();
   const vw = window.innerWidth;
@@ -147,7 +168,8 @@ export function collectTargets(root: HTMLElement = scopeRoot()): Target[] {
     const r = el.getBoundingClientRect();
     if (r.width < 4 || r.height < 4 || r.bottom <= 0 || r.right <= 0 || r.top >= vh || r.left >= vw) continue;
     if (el.hasAttribute('data-leap-quiet') || el.closest('[data-leap-skip], [aria-hidden="true"], [inert]')) continue;
-    const row = el.parentElement?.closest('[data-leap]');
+    if (exclude?.contains(el)) continue;
+    const row = el.parentElement?.closest('[data-leap]:not([data-leap-inner])');
     if (row && root.contains(row)) continue;
     // Clip to the window, then test the middle of what shows (and a point near its start).
     const x0 = Math.max(r.left, 0), x1 = Math.min(r.right, vw), y0 = Math.max(r.top, 0), y1 = Math.min(r.bottom, vh);
@@ -205,13 +227,61 @@ export function freeBeside(el: HTMLElement, b: Rect): boolean {
     [b.right - 2, b.bottom - 2],
   ];
   return points.every(([x, y]) => {
-    const hit = document.elementFromPoint(x, y);
+    const hit = topAt(x, y);
     return !hit || hit.contains(el) || !inked(hit, x, y);
   });
 }
 
-/** Do what a click would: a field gets the cursor, anything else is pressed. */
+/** The click-away backdrops shown (`data-dismiss`), topmost last. */
+const backdrops = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>('[data-dismiss]')).filter(shown);
+
+/** An unsent edit in a popover (`data-unsent`): a keyboard's press away keeps that popover open. */
+const unsent = (): boolean => Array.from(document.querySelectorAll('[data-unsent]')).some(shown);
+
+/**
+ * A press away from every open popover and menu, as a mouse's would be: the backdrops are
+ * pressed, and a press on the page (`at`, else the body) reaches their outside-press listeners.
+ * Popovers holding an unsent edit stay (data-unsent): the press keeps their text.
+ */
+export function pressAway(at: HTMLElement | null = null): void {
+  if (unsent()) return;
+  const covered = at ? backdrops().filter((b) => topAtIs(b, at)) : backdrops();
+  for (const b of covered.reverse()) b.click();
+  if (!at) pressDown(document.body);
+}
+
+/** Whether a backdrop is what covers `el` (so `el` lies behind its popover). */
+function topAtIs(backdrop: HTMLElement, el: HTMLElement): boolean {
+  const r = el.getBoundingClientRect();
+  const x = (Math.max(r.left, 0) + Math.min(r.right, window.innerWidth)) / 2;
+  const y = (Math.max(r.top, 0) + Math.min(r.bottom, window.innerHeight)) / 2;
+  return document.elementFromPoint(x, y) === backdrop;
+}
+
+/**
+ * The mouse's press and release on `el`, as a click starts: popovers listening on the document
+ * for a press outside them close. Mouse events only: a pointer press would start the drags that
+ * cards and pinned tabs begin on `pointerdown`.
+ */
+function pressDown(el: HTMLElement): void {
+  const r = el.getBoundingClientRect();
+  const init = { bubbles: true, cancelable: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, buttons: 1, view: window };
+  el.dispatchEvent(new MouseEvent('mousedown', init));
+  el.dispatchEvent(new MouseEvent('mouseup', { ...init, buttons: 0 }));
+}
+
+/**
+ * Do what a click would: a field gets the cursor, anything else is pressed. A press comes first,
+ * so a popover the target lies outside closes as it would for the mouse (behind a click-away
+ * backdrop: the backdrop is pressed first).
+ */
 export function activate(el: HTMLElement): void {
+  pressAway(el);
+  if (!el.isConnected) return;
+  // A popover holding an unsent edit keeps it: no press reaches its outside listener, unless
+  // the target is in that edit.
+  if (!unsent() || el.closest('[data-unsent]')) pressDown(el);
+  if (!el.isConnected) return;
   if (el instanceof HTMLSelectElement) {
     // A click opens its list.
     el.focus();
@@ -294,20 +364,68 @@ function scrollable(el: Element | null, stop: Element | null): HTMLElement | nul
   return null;
 }
 
-/** The area the scroll keys move: where the last leap or the focus was, else the main content. */
+/**
+ * The area the scroll keys move: where the last leap or the focus was, in the pane you're in
+ * (herePane) if any; else that pane's (or the main content's) scrolling area.
+ */
 export function scrollArea(last: HTMLElement | null): HTMLElement | null {
-  const root = scopeRoot();
+  const scope = scopeRoot();
+  const here = scope === document.body ? herePane() : null;
+  const root = here?.el ?? scope;
   const from = [last, document.activeElement as HTMLElement | null].filter(
-    (el): el is HTMLElement => !!el && el !== document.body && el.isConnected && root.contains(el),
+    (el): el is HTMLElement => !!el && el !== document.body && el.isConnected && root.contains(el) && !here?.exclude?.contains(el),
   );
+  if (here) {
+    for (const el of from) {
+      const s = scrollable(el, root);
+      if (s) return s;
+    }
+    // The middle of the pane (of the content left of the docked pane, for the content).
+    const r = here.el.getBoundingClientRect();
+    const right = here.exclude ? Math.min(r.right, here.exclude.getBoundingClientRect().left) : r.right;
+    const hit = document.elementFromPoint((r.left + right) / 2, r.top + Math.min(r.height / 2, 200));
+    return (hit && root.contains(hit) && !here.exclude?.contains(hit) && scrollable(hit, root)) || scrollable(root, null);
+  }
   for (const el of from) {
     const s = scrollable(el, root);
     if (s) return s;
   }
+  // A dialog, a menu or the search's pane: its own main area, never what's behind it.
+  if (root !== document.body) return mainScroller(root);
   const main = root === document.body ? document.querySelector<HTMLElement>('[data-kb-main]') ?? root : root;
   const r = main.getBoundingClientRect();
   const hit = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 200));
   return (hit && main.contains(hit) && scrollable(hit, main)) || scrollable(main, null) || (document.scrollingElement as HTMLElement | null);
+}
+
+/**
+ * After a leap or J / K: what it landed on comes fully into view if part of it was out (a row
+ * under the pane's edge); a long text field shows its cursor's line (a leap puts the cursor at
+ * the end). Once the page has drawn what the press changed.
+ */
+export function revealLanding(el: HTMLElement): void {
+  requestAnimationFrame(() => {
+    if (!el.isConnected) return;
+    if (el instanceof HTMLTextAreaElement && document.activeElement === el) {
+      if (!letterBox(el, el.selectionStart, el.selectionEnd)) revealLetter(el, el.selectionStart, el.selectionEnd);
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    const seen = shownRect(el);
+    if (!seen || seen.bottom - seen.top < Math.min(r.height, window.innerHeight) - 1) revealElement(el);
+  });
+}
+
+/** The row of the task or event the docked pane shows, in the list beside it. */
+export function openRow(): HTMLElement | null {
+  const pane = Array.from(document.querySelectorAll<HTMLElement>('[data-side-pane]')).filter(shown).pop();
+  const open = pane?.getAttribute('data-open-item');
+  if (!open) return null;
+  const ws = pane?.getAttribute('data-open-ws') ?? '';
+  const rows = Array.from(document.querySelectorAll<HTMLElement>(`[data-item="${CSS.escape(open)}"]`)).filter(
+    (el) => !el.closest('[data-side-pane], [aria-hidden="true"], [inert]') && el.getBoundingClientRect().height > 0,
+  );
+  return rows.find((el) => (el.getAttribute('data-ws') ?? '') === ws) ?? rows[0] ?? null;
 }
 
 // ----- the act keys' buttons -----
@@ -383,3 +501,89 @@ export function listStep(dir: 1 | -1): HTMLElement | null {
   }
   return rows[at + dir] ?? null;
 }
+
+// ----- the panes (Ctrl+w) -----
+
+export interface Pane {
+  id: PaneId;
+  el: HTMLElement;
+  /** A part of `el` that is another pane (the docked task inside the content). */
+  exclude: HTMLElement | null;
+}
+
+/** The window's panes shown, left to right: the sidebar, the content, the docked task or event. */
+export function panesShown(): Pane[] {
+  const out: Pane[] = [];
+  const sidebar = Array.from(document.querySelectorAll<HTMLElement>('[data-kb-pane="sidebar"]')).find(shown);
+  if (sidebar) out.push({ id: 'sidebar', el: sidebar, exclude: null });
+  const main = document.querySelector<HTMLElement>('[data-kb-main]');
+  const side = Array.from(document.querySelectorAll<HTMLElement>('[data-side-pane]'))
+    .filter((el) => shown(el) && !el.closest('[data-search-pane]'))
+    .pop();
+  if (main && shown(main)) out.push({ id: 'main', el: main, exclude: side && main.contains(side) ? side : null });
+  if (side) out.push({ id: 'side', el: side, exclude: null });
+  return out;
+}
+
+/** What the docked pane shows: a choice of pane holds until it shows something else. */
+const openNow = (panes: Pane[]): string => {
+  const side = panes.find((p) => p.id === 'side')?.el;
+  return side ? `${side.getAttribute('data-open-item') ?? ''}@${side.getAttribute('data-open-ws') ?? ''}` : '';
+};
+
+let chosen: { id: PaneId; open: string } | null = null;
+
+/**
+ * The pane you're in: the one Ctrl+w (or a click, or a leap) last went to, while the docked pane
+ * shows what it showed then; else the docked task or event; else none (the whole window).
+ */
+export function herePane(): Pane | null {
+  const panes = panesShown();
+  if (panes.length < 2) return null;
+  if (chosen) {
+    const p = panes.find((x) => x.id === chosen!.id);
+    if (p && chosen.open === openNow(panes)) return p;
+    chosen = null;
+  }
+  return panes.find((p) => p.id === 'side') ?? null;
+}
+
+/** Go into a pane (null: none chosen). */
+export function choosePane(id: PaneId | null): void {
+  chosen = id ? { id, open: openNow(panesShown()) } : null;
+}
+
+/** The pane holding `el`, if any. */
+export function paneOf(el: Element | null): PaneId | null {
+  if (!el) return null;
+  for (const p of panesShown().reverse()) if (p.el.contains(el)) return p.id;
+  return null;
+}
+
+/** The thin gold edge on the pane you're in (`data-kb-here`), and on no other; none when `on` is false. */
+export function markHere(on: boolean): void {
+  const here = on ? herePane() : null;
+  for (const el of Array.from(document.querySelectorAll('[data-kb-here]'))) if (el !== here?.el) el.removeAttribute('data-kb-here');
+  if (here && !here.el.hasAttribute('data-kb-here')) here.el.setAttribute('data-kb-here', '');
+}
+
+/** Move the focus into a pane (out of a field there or elsewhere), so the single keys act on it. */
+export function focusPane(p: Pane): void {
+  const a = document.activeElement as HTMLElement | null;
+  if (a && a !== document.body && p.el.contains(a) && !p.exclude?.contains(a) && !isField(a)) return;
+  if (!p.el.hasAttribute('tabindex')) p.el.tabIndex = -1;
+  p.el.focus({ preventScroll: true });
+}
+
+/** Where the window's own controls are (the Mac's traffic lights, `data-title-inset`): no label goes there. */
+export function windowControls(): Rect[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('[data-title-inset]')).flatMap((el) => {
+    const inset = Number(el.getAttribute('data-title-inset'));
+    if (!(inset > 0)) return [];
+    const r = el.getBoundingClientRect();
+    return [{ left: r.left, top: r.top, right: r.left + inset, bottom: r.bottom }];
+  });
+}
+
+/** Whether a pane was chosen (Ctrl+w): clicks and leaps then move the choice along. */
+export const paneChosen = (): boolean => chosen != null && herePane()?.id === chosen.id;

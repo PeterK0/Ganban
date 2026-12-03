@@ -121,8 +121,27 @@ void ensureLocalDaemonUrl().finally(() => {
       );
     }
   }
-  // MobileApp carries its own gate; the desktop shell in a browser needs one.
-  if (isWebClient() && shell === 'desktop') node = <WebGate>{node}</WebGate>;
+  // A file, opened from the viewer into its own window (any shell: a narrow popup too).
+  let fileWindow = false;
+  if (pane === 'file') {
+    const ws = paneParams.get('ws');
+    const kind = paneParams.get('kind');
+    const id = Number(paneParams.get('id'));
+    if (ws && (kind === 'project' || kind === 'attachment' || kind === 'event') && id > 0) {
+      const FileWindow = React.lazy(() => import('./windows/FileWindow'));
+      const size = paneParams.get('size');
+      const file = { ws, kind, id, name: paneParams.get('name') || `File ${id}`, type: paneParams.get('type'), size: size ? Number(size) : null } as const;
+      fileWindow = true;
+      node = (
+        <React.Suspense fallback={null}>
+          <FileWindow file={file} />
+        </React.Suspense>
+      );
+    }
+  }
+  // MobileApp carries its own gate; the desktop shell in a browser needs one, and so does a
+  // file's window in either.
+  if (isWebClient() && (shell === 'desktop' || fileWindow)) node = <WebGate>{node}</WebGate>;
   // Leap and the single-key shortcuts: one listener and one overlay per desktop window.
   if (shell === 'desktop') node = <>{node}<KeyboardLayer /></>;
   // A web client's bundle comes from the host: tell it when the host has moved on.

@@ -354,7 +354,7 @@ async function newTask(ctx, title) {
 
 /** The open task's description as markdown: switches the field to editing first. */
 async function descriptionField(page) {
-  const find = () => byRole(page, 'textbox', 'Supports markdown', { exact: false, ms: 1500 });
+  const find = () => byRole(page, 'textbox', 'Description', { ms: 1500 });
   try {
     return await find();
   } catch {
@@ -605,6 +605,148 @@ async function pdfStudio(ctx) {
   await until(async () => (await current()).includes('1.1 Lines'), async () => `at page 3 the current section is "${await current()}"`);
 }
 
+/** A short silent WAV (8 kHz mono, 16-bit), made on the spot. */
+function smokeWav(seconds = 0.6) {
+  const rate = 8000, n = Math.round(rate * seconds), data = n * 2;
+  const b = Buffer.alloc(44 + data);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + data, 4); b.write('WAVE', 8);
+  b.write('fmt ', 12); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
+  b.write('data', 36); b.writeUInt32LE(data, 40);
+  return b;
+}
+
+/** Opening files inside Ganban: a Markdown file renders and an edit saves and survives a reload; an HTML page shows
+ * sealed (its script doesn't run until the switch); a PDF shows a page; a song can play (its length is known). */
+async function viewerPath(ctx) {
+  const { page } = ctx;
+  // The HTML page's script would change its title, and say so in the page: blocked until "Run scripts".
+  ctx.allowConsole = [/Blocked script execution in 'about:srcdoc'|Content Security Policy/];
+  const md = `smoke-notes-${ctx.stamp}.md`, html = `smoke-page-${ctx.stamp}.html`, pdf = `smoke-view-${ctx.stamp}.pdf`, wav = `smoke-beep-${ctx.stamp}.wav`;
+  writeFileSync(path.join(ctx.tmp, md), '# Smoke notes\n\nA *fictional* list:\n\n- one\n- two\n');
+  writeFileSync(path.join(ctx.tmp, html), '<!doctype html><html><head><title>Before</title></head><body><h1 id="h">Sealed page</h1><script>document.title = "ran"; document.getElementById("h").textContent = "Script ran";</script></body></html>');
+  writeFileSync(path.join(ctx.tmp, pdf), await smokeBook());
+  writeFileSync(path.join(ctx.tmp, wav), smokeWav());
+  const openFiles = async () => {
+    await openHome(ctx);
+    await click(page, 'button', 'Projects');
+    await click(page, 'button', 'Autumn Reading', { exact: false });
+    await click(page, 'button', 'Files');
+  };
+  await openFiles();
+  const input = await until(() => page.$('input[type="file"]:not([webkitdirectory])'), 'the Files tab has no upload input');
+  await input.uploadFile(...[md, html, pdf, wav].map((n) => path.join(ctx.tmp, n)));
+  for (const n of [md, html, pdf, wav]) await waitForText(page, n, 15000);
+  const viewer = (kind, ms = 10000) => until(() => page.$(`[data-testid="file-viewer"][data-kind="${kind}"]`), `the ${kind} file opened no viewer`, ms);
+  /** Double-click a file in the list: it opens in the side pane. */
+  const open = async (name, kind) => {
+    const row = await until(
+      () => page.evaluateHandle((n) => [...document.querySelectorAll('[data-key]')].find((r) => r.innerText.includes(n)) ?? null, name).then((h) => h.asElement()),
+      `the list has no row for ${name}`,
+    );
+    await row.click({ count: 2 });
+    return viewer(kind);
+  };
+
+  // Markdown renders; an edit saves.
+  await open(md, 'markdown');
+  await until(() => page.evaluate(() => document.querySelector('[data-testid="viewer-markdown"] h1')?.textContent === 'Smoke notes'), 'the Markdown did not render its heading');
+  // Zoom: the bar's + and Cmd/Ctrl+= enlarge the type, not the app.
+  const zoomLabel = () => page.evaluate(() => document.querySelector('[data-testid="viewer-zoom-reset"]')?.textContent ?? '');
+  const headSize = () => page.evaluate(() => document.querySelector('[data-testid="viewer-markdown"] h1').getBoundingClientRect().height);
+  const appFont = () => page.evaluate(() => document.querySelector('[data-testid="viewer-zoom-reset"]').getBoundingClientRect().height);
+  expect((await zoomLabel()) === '100 %', `the Markdown opened at ${await zoomLabel()}`);
+  const [h100, bar100] = [await headSize(), await appFont()];
+  await (await page.$('[data-testid="viewer-zoom-in"]')).click();
+  await (await page.$('[data-testid="file-viewer"]')).focus();
+  await page.keyboard.down('Control');
+  await page.keyboard.press('Equal');
+  await page.keyboard.up('Control');
+  await until(async () => (await zoomLabel()) === '125 %', async () => `+ then Ctrl+= made ${await zoomLabel()}, not 125 %`);
+  const h125 = await headSize();
+  expect(Math.abs(h125 / h100 - 1.25) < 0.05, `at 125 % the heading is ${h125} px high, from ${h100}`);
+  expect(Math.abs((await appFont()) - bar100) < 0.5, 'the zoom changed the app around the viewer');
+  await (await until(() => page.$('[data-testid="viewer-edit"]'), 'the Markdown has no Edit')).click();
+  const field = await until(() => page.$('[data-testid="viewer-field"]'), 'Edit opened no field');
+  await field.click();
+  await page.evaluate(() => {
+    const t = document.querySelector('[data-testid="viewer-field"]');
+    t.setSelectionRange(t.value.length, t.value.length);
+  });
+  await page.keyboard.type('- three, added in the viewer\n');
+  await waitForText(page, 'Unsaved changes');
+  await (await page.$('[data-testid="viewer-save"]')).click();
+  await until(() => page.evaluate(() => [...document.querySelectorAll('[data-testid="viewer-markdown"] li')].some((l) => l.textContent.includes('three, added in the viewer'))), 'the saved edit does not show', 10000);
+
+  // HTML: sealed, its script off until the switch.
+  await open(html, 'html');
+  const frameEl = await until(() => page.$('[data-testid="viewer-frame"]'), 'the HTML page has no frame');
+  expect(!/allow-same-origin/.test(await frameEl.evaluate((f) => f.getAttribute('sandbox'))), 'the frame may reach the app\'s origin');
+  const srcdocFrame = () => page.frames().find((f) => f.url() === 'about:srcdoc');
+  const frameState = async () => {
+    const f = srcdocFrame();
+    return f ? f.evaluate(() => `${document.title}|${document.getElementById('h')?.textContent}`).catch(() => '') : '';
+  };
+  await until(async () => (await frameState()) === 'Before|Sealed page', async () => `the sealed page shows "${await frameState()}"`);
+  await sleep(300);
+  expect((await frameState()) === 'Before|Sealed page', 'the page\'s script ran with scripts off');
+  const appTitle = await page.title();
+  await (await page.$('[data-testid="viewer-run-scripts"]')).click();
+  await until(async () => (await frameState()) === 'ran|Script ran', async () => `with scripts on the page shows "${await frameState()}"`);
+  expect((await page.title()) === appTitle, 'the page\'s script changed the app\'s title');
+  // Zoom scales the frame and leaves its page as it was (the script's change stays), its seal unchanged.
+  const frameScale = () =>
+    page.evaluate(() => {
+      const f = document.querySelector('[data-testid="viewer-frame"]');
+      return f.getBoundingClientRect().width / f.offsetWidth;
+    });
+  await (await page.$('[data-testid="viewer-zoom-in"]')).click();
+  await (await page.$('[data-testid="viewer-zoom-in"]')).click();
+  await until(async () => Math.abs((await frameScale()) - 1.25) < 0.01, async () => `the frame scales by ${await frameScale()} at 125 %`);
+  const frameFill = await page.evaluate(() => {
+    const f = document.querySelector('[data-testid="viewer-frame"]').getBoundingClientRect();
+    const box = document.querySelector('[data-testid="viewer-frame"]').parentElement.getBoundingClientRect();
+    return Math.abs(f.width - box.width) < 2 && Math.abs(f.height - box.height) < 2;
+  });
+  expect(frameFill, 'the zoomed frame no longer fills the pane');
+  expect((await frameState()) === 'ran|Script ran', `the zoom reloaded the page: it shows "${await frameState()}"`);
+  const sealNow = await page.evaluate(() => document.querySelector('[data-testid="viewer-frame"]').getAttribute('sandbox'));
+  expect(sealNow === 'allow-scripts', `the zoom changed the frame's sandbox to "${sealNow}"`);
+
+  // PDF: a page is drawn.
+  await open(pdf, 'pdf');
+  await until(() => page.evaluate(() => [...document.querySelectorAll('[data-testid="viewer-pdf"] canvas')].some((c) => c.width > 0)), 'the PDF drew no page', 20000);
+
+  // Audio: the player knows the song's length.
+  await open(wav, 'audio');
+  await until(
+    () => page.evaluate(() => { const a = document.querySelector('[data-testid="viewer-media"]'); return !!a && Number.isFinite(a.duration) && a.duration > 0; }),
+    'the audio player never learned its length',
+    15000,
+  );
+
+  // The edit and each kind's zoom survived a reload.
+  await openFiles();
+  await open(md, 'markdown');
+  await until(() => page.evaluate(() => document.querySelector('[data-testid="viewer-markdown"]')?.textContent.includes('three, added in the viewer')), 'the edit did not survive a reload', 10000);
+  expect((await zoomLabel()) === '125 %', `after a reload the Markdown is at ${await zoomLabel()}`);
+  expect(Math.abs((await headSize()) / h100 - 1.25) < 0.05, 'after a reload the Markdown\'s type is back to its size');
+  await (await page.$('[data-testid="viewer-zoom-reset"]')).click();
+  await until(async () => Math.abs((await headSize()) - h100) < 1, 'the percentage did not reset to 100 %');
+  await open(html, 'html');
+  await until(async () => Math.abs((await frameScale()) - 1.25) < 0.01, async () => `after a reload the page's frame scales by ${await frameScale()}`);
+
+  // About 800 wide, the details stack above the list: a double-click still opens the file.
+  await page.setViewport({ width: 800, height: 900 });
+  try {
+    await openFiles();
+    await until(() => page.evaluate(() => !document.querySelector('[data-pane="file-details"]')), 'at 800 wide the details are still a side pane: this check proves nothing');
+    await open(wav, 'audio');
+  } finally {
+    await page.setViewport({ width: 1440, height: 900 });
+  }
+}
+
 /** A repeating task: a Done task given a rule whose day is today comes back as To Do at once, and marked Done
  * again it waits with its day ("↻ back 2 Dec"). The host's day and this browser's are the same machine's. */
 async function repeatPath(ctx) {
@@ -641,6 +783,142 @@ async function repeatPath(ctx) {
 
 /** The search (⌘K): a word deep in a long description, a word in a comment and a gappy name query each land in
  * their group; ↓ and Enter open a comment hit with that comment in view. The data goes in through the host. */
+/**
+ * Vim keys in a comment box: with the switch on, typing works as always, Esc gives Normal, dd, u and ciw edit as vim
+ * would, Enter moves rather than posts, and Esc again leaves the field. With the switch off the same keys are typed.
+ */
+async function vimPath(ctx) {
+  const { page } = ctx;
+  const setVim = (vim) => page.evaluate((vim) => localStorage.setItem('ganban.keyboard', JSON.stringify({ v: 1, on: false, keys: {}, vim })), vim);
+  const mark = () => page.evaluate(() => document.querySelector('[data-vim-mark]')?.getAttribute('data-vim-mark') ?? null);
+  const openComment = async (title) => {
+    await openProjectTasks(ctx, 'Autumn Reading');
+    await newTask(ctx, title);
+    await click(page, 'button', 'Add the first comment').catch(() => click(page, 'button', '+ New'));
+    const box = await byRole(page, 'textbox', 'Write a comment', { exact: false });
+    await box.focus();
+    return box;
+  };
+  const value = (box) => box.evaluate((e) => e.value);
+
+  await openHome(ctx);
+  await setVim(true);
+  let box = await openComment(`Vim ${ctx.stamp}`);
+  await until(async () => (await mark()) === 'INSERT', 'no INSERT mark in the comment box');
+  await page.keyboard.type('one two three\nsecond line');
+  await page.keyboard.press('Escape');
+  await until(async () => (await mark()) === 'NORMAL', 'Esc did not give Normal mode');
+  await page.keyboard.type('dd');
+  expect((await value(box)) === 'one two three', `dd left "${await value(box)}"`);
+  await page.keyboard.type('u');
+  expect((await value(box)) === 'one two three\nsecond line', `u left "${await value(box)}"`);
+  await page.keyboard.type('k');
+  await page.keyboard.press('Enter');
+  expect((await value(box)) === 'one two three\nsecond line', 'Enter in Normal mode changed the text');
+  expect(await box.evaluate((e) => document.activeElement === e), 'Enter in Normal mode posted or left');
+  await page.keyboard.type('kwciwTWO');
+  await page.keyboard.press('Escape');
+  expect((await value(box)) === 'one TWO three\nsecond line', `ciw left "${await value(box)}"`);
+  expect(await box.evaluate((e) => document.activeElement === e), 'the first Esc after ciw left the field');
+  await page.keyboard.press('Escape');
+  expect(await box.evaluate((e) => document.activeElement !== e && !e.readOnly), 'Esc in Normal mode did not leave the field');
+  expect((await mark()) === null, 'the mark stayed after leaving the field');
+
+  // The view follows the cursor: in a description of 80 lines, after G, gg and 40j the cursor's line shows in the field
+  // and in the pane around it.
+  await openProjectTasks(ctx, 'Autumn Reading');
+  await newTask(ctx, `Vim long ${ctx.stamp}`);
+  const desc = await descriptionField(page);
+  await setNativeValue(desc, Array.from({ length: 80 }, (_, i) => `line ${i + 1} of a long description`).join('\n'));
+  await caretAt(desc, 0);
+  await until(async () => (await mark()) === 'INSERT', 'no INSERT mark in the description');
+  await page.keyboard.press('Escape');
+  const cursorShows = (line) =>
+    desc.evaluate((e, line) => {
+      const at = e.value.slice(0, e.selectionStart).split('\n').length;
+      const c = document.querySelector('[data-vim-cursor]')?.getBoundingClientRect();
+      if (!c) return `on line ${at}, no cursor drawn (out of view)`;
+      // What of the field shows: its box clipped by every area around it that clips, and the window.
+      let top = Math.max(0, e.getBoundingClientRect().top), bottom = Math.min(innerHeight, e.getBoundingClientRect().bottom);
+      for (let n = e.parentElement; n && n !== document.body; n = n.parentElement) {
+        if (getComputedStyle(n).overflowY === 'visible') continue;
+        const r = n.getBoundingClientRect();
+        top = Math.max(top, r.top + n.clientTop);
+        bottom = Math.min(bottom, r.top + n.clientTop + n.clientHeight);
+      }
+      if (at !== line) return `on line ${at}, not ${line}`;
+      return c.top >= top - 1 && c.bottom <= bottom + 1 ? true : `line ${line} at ${Math.round(c.top)}–${Math.round(c.bottom)}, the field shows ${Math.round(top)}–${Math.round(bottom)}`;
+    }, line);
+  const shows = async (keys, line) => {
+    await page.keyboard.type(keys);
+    let why = true;
+    await until(async () => (why = await cursorShows(line)) === true, () => `after ${keys} the cursor's line is out of view: ${why}`, 3000);
+  };
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('KeyG');
+  await page.keyboard.up('Shift');
+  let why = true;
+  await until(async () => (why = await cursorShows(80)) === true, () => `after G the cursor's line is out of view: ${why}`, 3000);
+  await shows('gg', 1);
+  await shows('40j', 41);
+  await page.keyboard.press('Escape');
+
+  await setVim(false);
+  box = await openComment(`Vim off ${ctx.stamp}`);
+  await page.keyboard.type('abc');
+  await page.keyboard.press('Escape');
+  await page.keyboard.type('dd');
+  expect((await value(box)) === 'abcdd', `with the switch off the keys were not typed: "${await value(box)}"`);
+  expect((await mark()) === null, 'a mark shows with the switch off');
+}
+
+/**
+ * Long dialogs scroll (Gilt's Modal): at a short window (700 high) "What's new" and the `?` shortcuts list scroll with
+ * the wheel, Page Down, and the single keys j, G and gg; nothing behind them moves.
+ */
+async function dialogsPath(ctx) {
+  const { page } = ctx;
+  await page.setViewport({ width: 1440, height: 700 });
+  await page.goto(ctx.base + '/', { waitUntil: 'load' });
+  await page.evaluate(() => localStorage.setItem('ganban.keyboard', JSON.stringify({ v: 1, on: true, keys: {}, vim: false })));
+  await page.goto(ctx.base + '/?preview=whats-new', { waitUntil: 'load' });
+  await byRole(page, 'button', 'Home', { ms: 20000 });
+  /** The open dialog's scrolling area: [offset, how far it can go]. */
+  const area = () =>
+    page.evaluate(() => {
+      const d = [...document.querySelectorAll('[aria-modal="true"]')].pop();
+      const s = d && [...d.querySelectorAll('*')].find((n) => /auto|scroll/.test(getComputedStyle(n).overflowY) && n.scrollHeight > n.clientHeight + 1);
+      return s ? [Math.round(s.scrollTop), s.scrollHeight - s.clientHeight] : null;
+    });
+  const check = async (what) => {
+    await until(async () => (await area()) != null, `the ${what} dialog has nothing that scrolls (its list is cut off)`);
+    const box = await (await page.waitForSelector('[aria-modal="true"]')).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel({ deltaY: 400 });
+    await until(async () => (await area())[0] > 0, `the wheel does not scroll the ${what} dialog`, 3000);
+    await page.keyboard.type('gg');
+    await until(async () => (await area())[0] === 0, `gg does not go to the top of the ${what} dialog`, 3000);
+    await page.keyboard.press('PageDown');
+    await until(async () => (await area())[0] > 100, `Page Down does not scroll the ${what} dialog`, 3000);
+    await page.keyboard.type('gg');
+    await page.keyboard.type('j');
+    await until(async () => (await area())[0] > 0, `j does not scroll the ${what} dialog`, 3000);
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('KeyG');
+    await page.keyboard.up('Shift');
+    await until(async () => {
+      const [at, max] = await area();
+      return at >= max - 1;
+    }, `G does not go to the end of the ${what} dialog`, 3000);
+  };
+  await click(page, 'button', "What's new");
+  await check("What's new");
+  await click(page, 'button', 'Done');
+  await until(async () => !(await page.$('[aria-modal="true"]')), "What's new did not close");
+  await page.keyboard.type('?');
+  await check('shortcuts');
+}
+
 /**
  * Leap (components/keyboard): with the switch on, the leader and a task row's label open the task; the leader's letter
  * typed in a field is typed, not acted on; Esc leaves the field and the text stays; J opens the next task and s d marks
@@ -739,7 +1017,10 @@ async function leapPath(ctx) {
   const down = at + 1 < before.length && !/done/i.test(before[at + 1].group);
   const want = before[at + (down ? 1 : -1)];
   expect(!!want, 'the list has no other task to step to');
+  // With Shift, as a keyboard sends it: a letter's case comes from Shift (Caps Lock alone gives j).
+  await page.keyboard.down('Shift');
   await page.keyboard.press(down ? 'J' : 'K');
+  await page.keyboard.up('Shift');
   await until(async () => (await openItem()) === want.item, async () => `${down ? 'J' : 'K'} opened ${await openItem()}, not ${want.item}`);
   await until(
     () => page.evaluate((id) => !!document.querySelector(`[data-side-pane] [data-task-editor="${id}"]`), want.item.split(':')[1]),
@@ -758,6 +1039,82 @@ async function leapPath(ctx) {
     `s d did not save: the row stayed in "${want.group}"`,
     10000,
   );
+  // The description is a leap target: its label puts the cursor in it, ready to type.
+  await page.evaluate(() => document.activeElement?.blur());
+  const descOf = await openItem();
+  await page.keyboard.press('f');
+  const descLabel = await until(
+    () =>
+      page.evaluate(() => {
+        const layer = document.querySelector('[data-leap-layer]');
+        const box = Array.from(document.querySelectorAll('[data-side-pane] [data-leap="Description"], [data-side-pane] textarea[aria-label="Description"]')).find(
+          (e) => e.getBoundingClientRect().width > 0,
+        );
+        if (!layer || !box) return null;
+        const r = box.getBoundingClientRect();
+        let best = null;
+        for (const chip of layer.querySelectorAll('.g-leap')) {
+          const c = chip.getBoundingClientRect();
+          if (c.top >= r.top - 24 && c.top <= r.top + 40 && Math.abs(c.left - r.left) < 30) best = chip.getAttribute('data-label');
+        }
+        return best;
+      }),
+    'f showed no label on the description',
+  );
+  await page.keyboard.press(descLabel[0]);
+  await page.keyboard.press(descLabel[1]);
+  await until(
+    () => page.evaluate(() => document.activeElement?.matches('textarea[aria-label="Description"]')),
+    `leap "${descLabel}" did not put the cursor in the description`,
+  );
+  const typed = ` leapt${ctx.stamp.replace(/\D/g, '')}`;
+  await page.keyboard.type(typed);
+  // Ctrl+W then h goes to the list (the gold edge moves there), then l back to the task.
+  const hereIs = () =>
+    page.evaluate(() => {
+      const h = document.querySelector('[data-kb-here]');
+      return h ? (h.hasAttribute('data-side-pane') ? 'side' : h.hasAttribute('data-kb-main') ? 'main' : 'other') : null;
+    });
+  const ctrlW = async (key) => {
+    await page.keyboard.down('Control');
+    await page.keyboard.press('w');
+    await page.keyboard.up('Control');
+    await page.keyboard.press(key);
+  };
+  await ctrlW('h');
+  await until(async () => (await hereIs()) === 'main', async () => `Ctrl+W h left the gold edge on ${await hereIs()}`);
+  expect(await page.evaluate(() => !document.activeElement?.matches('textarea')), 'Ctrl+W h left the cursor in the description');
+  expect(!(await page.evaluate(() => document.querySelector('textarea[aria-label="Description"]')?.value ?? '')).endsWith(`${typed}h`), 'the h of Ctrl+W h was typed');
+  await ctrlW('l');
+  await until(async () => (await hereIs()) === 'side', async () => `Ctrl+W l left the gold edge on ${await hereIs()}`);
+  // e hides the pane and saves the description first; e again brings the task back.
+  await page.keyboard.press('e');
+  await until(
+    () => page.evaluate(() => !Array.from(document.querySelectorAll('[data-side-pane]')).some((p) => p.getBoundingClientRect().width > 0)),
+    'e did not hide the task pane',
+  );
+  const tid = Number(descOf.split(':')[1]);
+  await until(
+    () =>
+      page.evaluate(
+        async (tid, typed) => {
+          const call = async (command, args) =>
+            (await fetch('/invoke', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ command, args }) })).json();
+          const projects = await call('get_projects', {});
+          for (const p of projects) {
+            const t = (await call('get_tasks', { projectId: p.id })).find?.((x) => x.id === tid);
+            if (t) return (t.description ?? '').endsWith(typed);
+          }
+          return false;
+        },
+        tid,
+        typed,
+      ),
+    'hiding the pane with e did not save the description',
+    10000,
+  );
+  await page.keyboard.press('e');
+  await until(async () => (await openItem()) === descOf, 'e did not bring the task back');
   // Off: the leader does nothing.
   await setOn(false);
   await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', { key: 'ganban.keyboard' })));
@@ -950,6 +1307,8 @@ const PATHS = {
   'task-repeat': repeatPath,
   search: searchPath,
   leap: leapPath,
+  vim: vimPath,
+  dialogs: dialogsPath,
 
   /** A comment is added and shows below the description. */
   async comment(ctx) {
@@ -1383,6 +1742,7 @@ const PATHS = {
     expect(wide <= 391, `Finance on a phone is ${wide} px wide (window 390)`);
   },
   'pdf-studio': pdfStudio,
+  viewer: viewerPath,
 };
 
 // ---------------------------------------------------------------- host, browser, lock
@@ -1667,7 +2027,9 @@ async function runPath(browser, base, name, fn, opts) {
     error = e instanceof SmokeError ? e.message : `${`${e?.message ?? e}`.split('\n')[0]}${where ? ` (qa-smoke.mjs:${where})` : ''}`;
   }
   clearTimeout(timer);
-  if (!error && problems.length) error = problems[0] + (problems.length > 1 ? ` (+${problems.length - 1} more)` : '');
+  // A path may expect some console lines (a sealed frame's blocked script): ctx.allowConsole.
+  const left = problems.filter((p) => !(ctx.allowConsole ?? []).some((re) => re.test(p)));
+  if (!error && left.length) error = left[0] + (left.length > 1 ? ` (+${left.length - 1} more)` : '');
   const secs = ((Date.now() - started) / 1000).toFixed(1);
   if (error) {
     mkdirSync(OUT, { recursive: true });

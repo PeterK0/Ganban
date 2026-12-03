@@ -196,15 +196,19 @@ export default function ScrollArea({
   const showScrollbar = !autoHide || hovering || scrolling;
 
   return (
+    // A flex column, so the scroller fits a box that only has a max-height (a dialog sized by
+    // its content: `max-h-[85vh]`). With `h-full` alone the scroller's 100% had nothing definite
+    // to resolve against there, grew to its content and never scrolled (the "What's new" and `?`
+    // dialogs, 2026-11-30).
     <div
-      className={`relative overflow-hidden ${className}`}
+      className={`relative overflow-hidden flex flex-col ${className}`}
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
     >
       <div
         ref={scrollRef}
         onScroll={onScroll}
-        className="h-full w-full overflow-auto scrollbar-none"
+        className="h-full w-full flex-1 min-h-0 overflow-auto scrollbar-none"
         style={{ scrollbarWidth: 'none', WebkitOverflowScrolling: 'touch' }}
       >
         {/* The off-axis is clamped at the CONTENT, not the scroller: mixing

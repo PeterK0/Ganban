@@ -1000,6 +1000,34 @@ export async function renameFile(kind: AiFileKind, id: number, name: string): Pr
   return hostInvoke("rename_file", { kind, id, name });
 }
 
+/** Which stored file: a task's (attachment), a project's own, or an event's. */
+export type StoredFileKind = "attachment" | "project" | "event";
+
+/** A short-lived URL for one file's bytes (a path on its host + `?ticket=`), lasting
+ * `expiresIn` seconds. lib/fileAccess streamUrl wraps it. */
+export async function getFileTicket(kind: StoredFileKind, id: number): Promise<{ url: string; expiresIn: number }> {
+  return hostInvoke("get_file_ticket", { kind, id });
+}
+
+/** A stored text file whole, with the version a save names. lib/fileAccess readText wraps it. */
+export async function getFileText(
+  kind: StoredFileKind,
+  id: number,
+  cap: number
+): Promise<{ text: string; version: string; size: number; name: string; fileType: string | null }> {
+  return hostInvoke("get_file_text", { kind, id, cap });
+}
+
+/** Replace a stored text file's content if it is still at `version`. lib/fileAccess saveText wraps it. */
+export async function saveFileText(
+  kind: StoredFileKind,
+  id: number,
+  text: string,
+  version: string
+): Promise<{ version: string; size: number }> {
+  return hostInvoke("save_file_text", { kind, id, text, version });
+}
+
 /** A scope's explicit folders: empty ones exist only here (the rest come from file paths). */
 export async function listFileFolders(scope: FolderScope): Promise<string[]> {
   return hostInvoke<string[]>("list_file_folders", { ...scope });

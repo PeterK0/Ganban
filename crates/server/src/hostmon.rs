@@ -560,12 +560,14 @@ mod traffic_tests {
 
     #[test]
     fn the_window_counts_and_ranks() {
-        for _ in 0..5 {
+        // Other tests drive the router (and this window) at the same time: enough of these
+        // calls that they rank first whatever else is counted.
+        for _ in 0..5_000 {
             record("GET /ai/oracle/active".into(), "100.1.2.3".into());
         }
         record("invoke get_tasks".into(), "this host".into());
         let t = traffic_summary();
-        assert!(t["per_min"].as_u64().unwrap() >= 6);
+        assert!(t["per_min"].as_u64().unwrap() >= 5_001);
         assert_eq!(t["top_calls"][0]["key"], "GET /ai/oracle/active");
         assert_eq!(t["top_clients"][0]["key"], "100.1.2.3");
     }

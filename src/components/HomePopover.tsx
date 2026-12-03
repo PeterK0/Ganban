@@ -108,7 +108,7 @@ export function PopoverShell({
         createPortal(
           <>
             {/* click-away catcher */}
-            <div className="fixed inset-0 z-40" onClick={onClose} />
+            <div className="fixed inset-0 z-40" onClick={onClose} data-dismiss />
             <div
               role="dialog"
               style={{

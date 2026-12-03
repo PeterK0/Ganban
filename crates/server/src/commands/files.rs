@@ -9,7 +9,9 @@ use serde_json::{json, Value};
 use super::{
     command, reply, require_role, viewer_of, Access, Args, Author, Command, Ctx, Target, INPUT_TASK, PROJECT, TASK,
 };
+use crate::file_bytes::{self, FileRef};
 use crate::AuthUser;
+use ganban_core::file_text::{self, StoredKind};
 
 /// The attachment named by `attachmentId`; seen with its task.
 const ATTACHMENT: Target = Target::arg("attachmentId", |db, id| {
@@ -67,6 +69,21 @@ async fn may_touch_file(cx: &Ctx<'_>, a: &Args<'_>, user: &AuthUser) -> Result<(
         }
         other => Err(AppError::InvalidInput(format!("kind '{other}' is not one of attachment | project"))),
     }
+}
+
+/// The stored file `kind` + `id` name (attachment | project | event).
+fn file_arg(a: &Args<'_>) -> Result<FileRef, AppError> {
+    Ok(FileRef { kind: StoredKind::parse(&a.req_str("kind")?)?, id: a.req_i64("id")? })
+}
+
+/// Who may open a file's bytes or text: whoever may download it (file_bytes::may_read).
+async fn may_read_file(cx: &Ctx<'_>, a: &Args<'_>, user: &AuthUser) -> Result<(), AppError> {
+    file_bytes::may_read(cx.db, user, file_arg(a)?).await
+}
+
+/// Who may save over a file's text: whoever may rename or delete it (file_bytes::may_edit).
+async fn may_edit_file(cx: &Ctx<'_>, a: &Args<'_>, user: &AuthUser) -> Result<(), AppError> {
+    file_bytes::may_edit(cx.db, user, file_arg(a)?).await
 }
 
 /// Folder commands name a project and, for a task's own files, the task: a member of the
@@ -241,6 +258,54 @@ pub(super) const COMMANDS: &[Command] = &[
             Ok(json!({ "moved": moved }))
         })
     }),
+    // ----- Opening a file in place -----
+    // A short-lived URL for one file's bytes, for a player that can't send the sign-in
+    // (`<video>`, `<audio>`, a PDF frame): the byte route plus a ticket bound to this file
+    // and this caller, lasting `expiresIn` seconds. The byte route re-checks access on use.
+    command("get_file_ticket").access(Access::Custom(|cx, a, user| Box::pin(may_read_file(cx, a, user)))).run(
+        |cx, a| {
+            Box::pin(async move {
+                let file = file_arg(a)?;
+                // The owner in-process reads through the same check (it always passes).
+                let (user_id, device_id) = match cx.caller {
+                    super::Caller::Http(u) => (u.id, u.device_id),
+                    super::Caller::InProcess => (auth::ensure_owner(cx.db).await?, None),
+                };
+                let user = AuthUser { id: user_id, is_owner: cx.caller.is_owner(), device_id };
+                file_bytes::may_read(cx.db, &user, file).await?;
+                let ticket = file_bytes::issue(file, user_id, device_id, file_bytes::TICKET_TTL)?;
+                Ok(json!({
+                    "url": format!("{}?ticket={ticket}", file.path()),
+                    "expiresIn": file_bytes::TICKET_TTL.as_secs(),
+                }))
+            })
+        },
+    ),
+    // A stored text file (Markdown, plain text) whole, with the version a save names. Refused
+    // past `cap` bytes (the host's limit is 5 MB) or when the bytes aren't UTF-8.
+    command("get_file_text").access(Access::Custom(|cx, a, user| Box::pin(may_read_file(cx, a, user)))).run(|cx, a| {
+        Box::pin(async move {
+            let file = file_arg(a)?;
+            let cap = a.opt_i64("cap").map_or(file_text::TEXT_MAX_BYTES, |c| c.max(0) as u64);
+            reply(file_text::read_text(cx.db, cx.storage_root()?, file.kind, file.id, cap).await?)
+        })
+    }),
+    // Replace a stored text file's content, keeping its id, task, folder and name. Refused
+    // (409, code FILE_CHANGED, with the current version) when the file changed since the
+    // read that gave `version`.
+    command("save_file_text").access(Access::Custom(|cx, a, user| Box::pin(may_edit_file(cx, a, user)))).run(
+        |cx, a| {
+            Box::pin(async move {
+                let file = file_arg(a)?;
+                let text = a
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| AppError::InvalidInput("missing argument 'text'".into()))?;
+                let version = a.req_str("version")?;
+                reply(file_text::save_text(cx.db, cx.storage_root()?, file.kind, file.id, text, &version).await?)
+            })
+        },
+    ),
     // ----- Where the bytes are -----
     // The folder on the host that holds the file bytes: attachments as `<root>/<id>`, a
     // project's own files as `<root>/pf/<id>` (flat, shared by every project). For the

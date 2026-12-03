@@ -354,7 +354,11 @@
     outline-offset: -6px;
     border-radius: 3px;
     color: var(--color-text);
-    overflow: hidden;
+    /* A dialog's own scroller (a ScrollArea with flex-1 min-h-0) shrinks to fit the max-height;
+       one whose content can't shrink (plain blocks) scrolls the panel instead of being cut off. */
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     animation: g-fadein 0.2s ease-out both;
   }
 }
@@ -503,6 +507,14 @@ textarea.g-field-sm { padding: 6px 10px; }
   white-space: nowrap;
 }
 .g-leap-off { opacity: 0.2; }
+/* The pane you're in (Ctrl+w moves between them; components/keyboard): a thin gold edge, drawn
+   over the pane's content and kept when the pane itself has the focus. */
+[data-kb-here],
+[data-kb-here]:focus,
+[data-kb-here]:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--color-gold) 70%, transparent);
+  outline-offset: -1px;
+}
 .g-leap-typed { opacity: 0.45; }
 
 /* A switch (the prototype's .tog). Put role="switch" aria-checked on it and a

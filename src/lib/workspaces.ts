@@ -167,14 +167,14 @@ export function bindWindowToWorkspace(id: string): void {
   });
 }
 
-/** The workspace a window is bound to as it boots, from its URL: a task's or a pinned tab's
- * window (`?pane=task|tab`) the one it names, else the one active as it opens; a second app
+/** The workspace a window is bound to as it boots, from its URL: a task's, a pinned tab's or
+ * a file's window (`?pane=task|tab|file`) the one it names, else the one active as it opens; a second app
  * window (`?ws=` and no pane) the one it was opened in. The main window: none (null), it
  * follows the shared active workspace and is the only window that changes it. */
 export function windowWorkspace(params: URLSearchParams): string | null {
   const pane = params.get('pane');
   const ws = params.get('ws');
-  if (pane === 'task' || pane === 'tab') return ws || getActiveWorkspaceId();
+  if (pane === 'task' || pane === 'tab' || pane === 'file') return ws || getActiveWorkspaceId();
   return pane ? null : ws || null;
 }
 

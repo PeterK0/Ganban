@@ -14,6 +14,7 @@ import { Modal, ResizablePane } from '../gilt';
 import { useKnowledgeEngine } from '../KnowledgeEngine';
 import { CATEGORIES, categoryOf, extOf, fmtDate, fmtSize, iconFor, isDrawable, type FileCategory } from './fileKinds';
 import { useHostApi } from '../../lib/hostApi';
+import { useOpenFile } from '../../lib/openFile';
 
 // The Files browser shared by Project › Files and a task's Files tab (side pane and
 // full view), modelled on Atlas › Files: folders with a breadcrumb, list and grid
@@ -104,6 +105,8 @@ const SORT_KEY = 'ganban:files-sort';
 const TASKS = 'Task files';
 /** Grid thumbnails: images under this size only. */
 const THUMB_CAP = 8 * 1024 * 1024;
+/** A double-click's time (most systems' default is shorter). */
+const DOUBLE_CLICK_MS = 500;
 const PREVIEW_CAP = 20 * 1024 * 1024;
 
 const blobPath = (e: FileEntry) => (e.kind === 'project' ? `/projects/files/${e.id}/download` : `/files/${e.id}`);
@@ -214,10 +217,22 @@ export default function FileBrowser({
   const [preview, setPreview] = useState<string | null>(null);
   const [storageOpen, setStorageOpen] = useState(false);
   const [narrow, setNarrow] = useState(false);
+  // Narrow, the details stack above the list and push its rows down: a click holds them back
+  // for a double-click's time, so the second click still lands on the row it opens.
+  const [holdDetails, setHoldDetails] = useState(false);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(holdTimer.current), []);
+  const holdForDoubleClick = () => {
+    if (!narrow || selected.size > 0) return; // details already showing: nothing moves
+    setHoldDetails(true);
+    clearTimeout(holdTimer.current);
+    holdTimer.current = setTimeout(() => setHoldDetails(false), DOUBLE_CLICK_MS);
+  };
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const menu = useContextMenu();
   const canOpen = isTauri() && !isMobilePlatform();
+  const openInApp = useOpenFile();
   const err = (e: unknown) => setMsg(errText(e));
 
   // Narrow (the task side pane): the details stack above the list instead of a pane.
@@ -444,12 +459,16 @@ export default function FileBrowser({
     if (!e.shared) return;
     void (e.kind === 'project' ? downloadProjectFile(e.id, e.name) : downloadSharedFile(e.id, e.name)).catch(err);
   };
+  // Open: a host copy in Ganban's viewer (lib/openFile), a local one where it lies.
   const open = (e: FileEntry) => {
     if (!e.shared) {
       if (openLocal && hasFilePaths()) openLocal(e);
       return;
     }
-    if (!canOpen) return download(e);
+    openInApp({ ws: workspaceId, kind: e.kind, id: e.id, name: e.name, type: e.type, size: e.size });
+  };
+  /** The desktop's other way: the system's app for the file's type. */
+  const openWithSystem = (e: FileEntry) => {
     void (e.kind === 'project' ? openProjectFile(e.id, e.name) : openSharedFile(e.id, e.name)).catch(err);
   };
   const canOpenEntry = (e: FileEntry) => (e.shared ? true : !!openLocal && hasFilePaths() && !!e.localPath);
@@ -704,6 +723,7 @@ export default function FileBrowser({
     const many = targets.length > 1;
     const items: MenuItem[] = [];
     if (!many && canOpenEntry(e)) items.push({ label: 'Open', icon: '↗', onClick: () => open(e) });
+    if (!many && e.shared && canOpen) items.push({ label: 'Open with system app', icon: '⧉', onClick: () => openWithSystem(e) });
     const downloadable = targets.filter((t) => t.shared);
     if (downloadable.length) {
       items.push({ label: many ? `Download ${downloadable.length} files` : 'Download', icon: '⇩', onClick: () => downloadable.forEach(download) });
@@ -859,7 +879,10 @@ export default function FileBrowser({
           <button
             key={e.key}
             data-key={e.key}
-            onClick={(ev) => select(e.key, ev)}
+            onClick={(ev) => {
+              holdForDoubleClick();
+              select(e.key, ev);
+            }}
             onDoubleClick={() => enter(e.key)}
             onContextMenu={(ev) => {
               if (!selected.has(e.key)) select(e.key, ev);
@@ -913,7 +936,10 @@ export default function FileBrowser({
             data-key={e.key}
             role="row"
             aria-selected={selected.has(e.key)}
-            onClick={(ev) => select(e.key, ev)}
+            onClick={(ev) => {
+              holdForDoubleClick();
+              select(e.key, ev);
+            }}
             onDoubleClick={() => enter(e.key)}
             onContextMenu={(ev) => {
               if (!selected.has(e.key)) select(e.key, ev);
@@ -1225,7 +1251,7 @@ export default function FileBrowser({
         )}
         {banner}
         {crumbs}
-        {narrow && details && <div className="border-b border-gilt-b bg-base">{details}</div>}
+        {narrow && details && !holdDetails && <div className="border-b border-gilt-b bg-base">{details}</div>}
         {header}
         {flow ? list : <ScrollArea className="flex-1">{list}</ScrollArea>}
       </div>

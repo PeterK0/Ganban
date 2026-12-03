@@ -1633,7 +1633,7 @@ dependencies = [
 
 [[package]]
 name = "ganban-core"
-version = "1.0.14"
+version = "1.0.15"
 dependencies = [
  "calamine",
  "chrono",
@@ -1652,7 +1652,7 @@ dependencies = [
 
 [[package]]
 name = "ganban-server"
-version = "1.0.14"
+version = "1.0.15"
 dependencies = [
  "argon2",
  "async-imap",
@@ -1670,6 +1670,7 @@ dependencies = [
  "lopdf",
  "mail-builder",
  "mail-parser",
+ "mime_guess",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -1688,7 +1689,7 @@ dependencies = [
 
 [[package]]
 name = "gansty"
-version = "1.0.14"
+version = "1.0.15"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -5486,7 +5487,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-apk-updater"
-version = "1.0.14"
+version = "1.0.15"
 dependencies = [
  "tauri",
  "tauri-plugin",

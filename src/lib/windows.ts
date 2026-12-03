@@ -9,6 +9,7 @@ import { isTauri, isWebClient } from './daemon';
 import { getActiveWorkspaceId } from './workspaces';
 import { pinWindowLabel, type Pin } from './pinnedTabs.pure';
 import { TAB_MODULES } from '../tabs/modules';
+import type { FileRef } from './openFile';
 
 /** macOS: the title bar is overlaid on the app (its own bar moves the window) and
  * the traffic lights centre in that bar: the full app's 60px top bar, or a task or
@@ -48,6 +49,26 @@ export async function openTaskWindow(taskId: number, projectId: number, title?: 
     height: 860,
     ...(await overlayTitleBar(44)),
   });
+  return true;
+}
+
+/** A file in its own window (the viewer's "Open in its own window"), so a video plays on while
+ * the main window is used. One window per file; a second click focuses it. The window is
+ * bound to the file's workspace (main.tsx). */
+export async function openFileWindow(f: FileRef): Promise<boolean> {
+  const q = new URLSearchParams({ pane: 'file', ws: f.ws, kind: f.kind, id: String(f.id), name: f.name });
+  if (f.type) q.set('type', f.type);
+  if (f.size != null) q.set('size', String(f.size));
+  const label = `file-${f.ws.replace(/[^a-zA-Z0-9_-]/g, '_')}-${f.kind}-${f.id}`;
+  if (isWebClient()) return window.open(`?${q}`, label, 'width=960,height=760') !== null;
+  if (!isTauri()) return false;
+  const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+  const existing = await WebviewWindow.getByLabel(label);
+  if (existing) {
+    await existing.setFocus().catch(() => {});
+    return true;
+  }
+  new WebviewWindow(label, { url: `index.html?${q}`, title: `${f.name} \u2014 Ganban`, width: 960, height: 760, minWidth: 420, minHeight: 320, ...(await overlayTitleBar(44)) });
   return true;
 }
 

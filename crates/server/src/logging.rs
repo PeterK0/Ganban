@@ -85,6 +85,8 @@ const SECRET_PARAMS: &[&str] = &[
     "api-key",
     "key",
     "token",
+    // A file ticket (file_bytes.rs): a URL that opens one file for a few minutes.
+    "ticket",
     "access_token",
     "refresh_token",
     "id_token",
@@ -240,6 +242,8 @@ mod tests {
         let out = scrub_secrets(line);
         assert!(!out.contains("SeCrEt123"), "{out}");
         assert!(out.contains("api_key=\u{2039}redacted\u{203a}&limit=24&q=cat)"), "other params stay: {out}");
+        let out = scrub_secrets("GET /files/3?ticket=0f9e8d&inline=1 HTTP/1.1");
+        assert!(!out.contains("0f9e8d") && out.contains("&inline=1"), "{out}");
         let out = scrub_secrets("GET /x?token=abc.def-ghi HTTP/1.1 Authorization: Bearer ya29.A0ARrdaM");
         assert!(!out.contains("abc.def") && !out.contains("ya29"), "{out}");
         let out = scrub_secrets("user=me@x.com\x01auth=Bearer tok_123\x01\x01");

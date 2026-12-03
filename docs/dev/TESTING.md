@@ -28,7 +28,9 @@ None needs a running server, a browser or network access.
 | `npm run test:nav` | Back and forward history, its shortcuts and its limits. |
 | `npm run test:recur` | The repeat-rule (RRULE) expander behind recurring events. |
 | `npm run test:atlasfiles` | Atlas › Files' listing: which files show, and which are marked as stored only on this device. |
+| `npm run test:fileaccess` | Opening a stored file: a ticket per host and file, renewed before it ends, the player URL, and the text caps. |
 | `npm run test:filelocation` | "Show in folder": when it's offered for a file, and opening the host copy when the file isn't on this machine. |
+| `npm run test:viewerzoom` | The file viewer's zoom: the steps, their bounds per kind, the wheel and pinch, the keys, and the zoom each kind remembers. |
 | `npm run test:hosterror` | Host error codes: the client matches a refusal by its code (`AI_FILE_TOO_LARGE`), over HTTP and in local mode. |
 | `npm run test:noconsole` | Every program the host or the desktop app starts goes through `ganban_core::process` (no console window on Windows), and every file with OS-specific code is on the Windows check's list. |
 | `npm run test:taskform` | The task editor's form: what counts as an edit, what a save sends, and the saved copies that keep an edit made on close from showing (and being re-saved) as the old text. |
@@ -39,6 +41,8 @@ None needs a running server, a browser or network access.
 | `npm run test:inflight` | The editors' in-flight saves: a save still on its way when the page goes is sent again (as keepalive), once, and only until it lands. |
 | `npm run test:keymap` | The keyboard's keymap: a key's name whatever the layout (a Cyrillic F is still `f`), "is this typing?", the default keys (the Tasks group: `J`, `K`, `s` then a letter), rebinding and its clashes, and reading a damaged or older stored value. |
 | `npm run test:leap` | Leap: labels named after their targets (Tasks = TA), unique and the same every time, duplicates and nameless targets; the key state machine (the leader, the first and second letter, cancelling, `g` and `s` sequences and their timeout); where the labels go (a dense toolbar, the window's edges, a tall list, and no two labels meeting nor covering another target over 200 random screens); and labelling and placing 200 targets in under 20 and 50 ms. |
+| `npm run test:vim` | Vim keys in text fields (`lib/vim.pure.ts`): about 400 cases in a compact notation (the text with `\|` at the cursor, the keys, the result): moves with counts, operators with moves and every text object at its edges (an empty pair, the cursor on the quote), the dot after each kind of change, undo and redo, Visual mode, search with smart case, Esc's three steps, the end of a line and of the text, an empty field, CRLF pasted in, emoji and accented letters as one letter, and a held key. |
+| `npm run test:scrollview` | The view following a cursor or a row (`lib/scrollView.pure.ts`): which scroll offset shows a line with a margin of two lines and moves as little as possible (nothing when it shows, `gg` and `G` at the ends, `40j`, a thing taller than the view), and how Ctrl+d shares a scroll between a field and its pane. |
 | `npm run test:timerday` | The timer pill's "today": local midnight, and the running entry counted from it. |
 | `npm run test:agentwork` | The timer's "Agents": every workspace's live agent work merged into one row per task. |
 | `npm run test:finmoney` | Finance money: minor units to display and back in several locales, split checks, debits and credits. |
@@ -155,6 +159,8 @@ The paths, at 1440×900 unless said, on the QA seed:
 | `task-repeat` | A Done task given a repeat rule whose day is today comes back as To Do; marked Done again, its row waits with its day ("↻ back 2 Dec"). |
 | `search` | ⌘K search: a word deep in a long description (with a pasted image), a word in a comment and a gappy name query ("shplst") each land in their group; Enter on a comment hit opens its task with the comment in view. |
 | `leap` | With Settings › Keyboard on, the leader (`f`) and a task row's label open the task; `f` typed in a field is typed; Esc leaves the field and the text stays; `J` opens the next task of the list and `s d` marks it Done (saved: its row leaves its group); with the switch off `f` does nothing. |
+| `vim` | With Settings › Keyboard › Vim keys in text fields on, a comment box starts in INSERT; Esc gives NORMAL; `dd`, `u` and `ciw` leave the text vim would; Enter moves and doesn't post; Esc again leaves the field. In a description of 80 lines, after `G`, `gg` and `40j` the cursor's line shows in the field and in the pane. With the switch off the same keys are typed. |
+| `dialogs` | At 1440×700, "What's new" and the `?` shortcuts dialog scroll with the wheel, Page Down, and the single keys `j`, `G` and `gg`. |
 | `comment` | A comment is added and shows below the description. |
 | `file-link` | A file uploaded to a task: `/file` lists it, and picking it puts a link at the caret. |
 | `paste-image` | A PNG pasted with the caret mid-text: the image's markdown lands at the caret. |
@@ -166,6 +172,7 @@ The paths, at 1440×900 unless said, on the QA seed:
 | `narrow` | At 800×900 no two items of the top bar overlap. |
 | `phone` | At 390×844 as a phone: Home loads, a task opens, Finance opens. |
 | `pdf-studio` | PDF Studio switched on in a project; a fictional book uploaded in Files is found by the search box (any word order and case, "1 of n", Esc clears); it opens with its sections, kinds (Front, Ch. 1, Annex A) and page ranges; scrolling the document marks the section being read. |
+| `viewer` | A Markdown file, an HTML page whose script would change its title, a PDF and a WAV made on the spot are uploaded in Files and opened in the side pane: the Markdown renders and an edit saves and survives a reload; the page shows in a frame without `allow-same-origin` and its script runs only after Run scripts, without touching the app's title; the PDF draws a page; the audio player knows its length. |
 
 How it runs:
 

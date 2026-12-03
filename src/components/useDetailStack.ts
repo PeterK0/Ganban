@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import type { Task, Event, Project } from '../types';
+import { fileKey, type FileRef } from '../lib/openFile';
 import { useNav, pendingRestore, consumeRestore } from '../store/navHistory';
 
 /** Something the right-hand detail pane can show. */
@@ -9,7 +10,9 @@ export type DetailTarget =
   | { kind: 'event'; event: Event; occurrence?: string | null }
   | { kind: 'project'; project: Project }
   /** A single calendar day's overview (events + Add). `date` is local YYYY-MM-DD. */
-  | { kind: 'day'; date: string; scopeProjectId?: number | null };
+  | { kind: 'day'; date: string; scopeProjectId?: number | null }
+  /** A file in the viewer (components/viewer), read from its own workspace (`file.ws`). */
+  | { kind: 'file'; file: FileRef };
 
 export interface DetailStackOptions {
   /** Joins the app's back/forward history under this name (one per view's pane). */
@@ -81,7 +84,7 @@ export function useDetailStack({ scope, onShow, beforeShow }: DetailStackOptions
   // editor saving on close mustn't overwrite the entry that's now showing.
   const refresh = useCallback((target: DetailTarget) => {
     const idOf = (t: DetailTarget) =>
-      t.kind === 'task' ? t.task.id : t.kind === 'event' ? t.event.id : t.kind === 'project' ? t.project.id : t.date;
+      t.kind === 'task' ? t.task.id : t.kind === 'event' ? t.event.id : t.kind === 'project' ? t.project.id : t.kind === 'file' ? fileKey(t.file) : t.date;
     setState((s) => {
       if (!s.stack.some((t) => t.kind === target.kind && idOf(t) === idOf(target))) return s;
       // An event keeps the day it was opened on.

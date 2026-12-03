@@ -84,6 +84,7 @@ export default function TaskWindow({ ws: wsParam, projectId, taskId }: { ws: str
         <div
           className="flex-none h-[44px] flex items-center gap-2 px-2.5 bg-crust border-b border-gilt-b"
           style={titleInset ? { paddingLeft: titleInset } : undefined}
+          data-title-inset={titleInset || undefined}
           data-tauri-drag-region
         >
           <span className="flex-1 min-w-0 truncate text-center text-[13px] text-subtext-0" data-tauri-drag-region>

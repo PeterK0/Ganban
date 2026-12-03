@@ -4,7 +4,9 @@ import { repeatInput } from "../../lib/taskForm";
 import RepeatField from "../../components/RepeatField";
 import { confirmDialog } from '../../lib/confirm';
 import type { Contact, Event, FileAttachment, Task, TaskStatus, User } from "../../types";
-import { downloadSharedFile, uploadSharedFile } from "../../lib/daemon";
+import { uploadSharedFile } from "../../lib/daemon";
+import FileViewer from "../../components/viewer/FileViewer";
+import { getActiveWorkspaceId } from "../../lib/workspaces";
 import ProfileCard from "../../components/ProfileCard";
 import { parseProfile } from "../../lib/profile";
 import {
@@ -191,12 +193,15 @@ export default function TaskDetailScreen({ task: initial, onChanged }: { task: T
     }
   };
 
-  const downloadShared = async (f: FileAttachment) => {
-    try {
-      await downloadSharedFile(f.id, f.file_name);
-    } catch (e) {
-      alert(errMsg(e));
-    }
+  /** A tap opens a shared file full-screen in the viewer (its Download is there too), as the
+   * project's Files do. */
+  const openShared = (f: FileAttachment) => {
+    const file = { ws: getActiveWorkspaceId(), kind: "attachment", id: f.id, name: f.file_name, type: f.file_type ?? null, size: f.storage_size ?? f.file_size ?? null } as const;
+    nav.push(
+      <Screen title={f.file_name} onBack={nav.pop}>
+        <FileViewer file={file} />
+      </Screen>,
+    );
   };
 
   const addComment = async () => {
@@ -450,16 +455,16 @@ export default function TaskDetailScreen({ task: initial, onChanged }: { task: T
             key={f.id}
             title={f.file_name}
             subtitle={`${userName(f.uploaded_by) ? userName(f.uploaded_by) + " · " : ""}${
-              f.is_shared ? "shared · tap to download" : "local (open on desktop)"
+              f.is_shared ? "shared · tap to open" : "local (open on desktop)"
             }`}
             right={
               f.is_shared ? (
-                <span className="text-gold text-lg">↓</span>
+                <span className="text-gold text-lg">›</span>
               ) : !f.is_valid ? (
                 <Badge className="g-tag-red">missing</Badge>
               ) : undefined
             }
-            onClick={f.is_shared ? () => downloadShared(f) : undefined}
+            onClick={f.is_shared ? () => openShared(f) : undefined}
             onDelete={async () => {
               if (!await confirmDialog(`Remove attachment "${f.file_name}"?`)) return;
               try {

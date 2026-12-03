@@ -11,16 +11,17 @@ export type CommandId =
   | 'goto.reports' | 'goto.finance' | 'goto.bin'
   | 'scroll.down' | 'scroll.up' | 'scroll.halfDown' | 'scroll.halfUp' | 'scroll.top' | 'scroll.bottom'
   | 'act.search' | 'act.newTask' | 'act.help' | 'act.prevTab' | 'act.nextTab' | 'act.timer'
-  | 'task.next' | 'task.prev' | 'status.todo' | 'status.inProgress' | 'status.done' | 'status.blocked';
+  | 'task.next' | 'task.prev' | 'status.todo' | 'status.inProgress' | 'status.done' | 'status.blocked'
+  | 'pane.left' | 'pane.right' | 'pane.cycle' | 'pane.close' | 'pane.editor';
 
-export type Group = 'Leap' | 'Go to' | 'Scroll' | 'Tasks' | 'Act';
+export type Group = 'Leap' | 'Go to' | 'Scroll' | 'Tasks' | 'Panes' | 'Act';
 
 export interface Command {
   id: CommandId;
   group: Group;
   /** What it does, as the list of shortcuts says it. */
   label: string;
-  /** Keys pressed one after the other, space-separated: `f`, `g h`, `G`. */
+  /** Keys pressed one after the other, space-separated: `f`, `g h`, `G`, `Ctrl+w h`. */
   keys: string;
 }
 
@@ -47,6 +48,11 @@ export const COMMANDS: readonly Command[] = [
   { id: 'status.inProgress', group: 'Tasks', label: 'Mark the open task In Progress', keys: 's p' },
   { id: 'status.done', group: 'Tasks', label: 'Mark the open task Done', keys: 's d' },
   { id: 'status.blocked', group: 'Tasks', label: 'Mark the open task Blocked', keys: 's b' },
+  { id: 'pane.left', group: 'Panes', label: 'To the pane on the left', keys: 'Ctrl+w h' },
+  { id: 'pane.right', group: 'Panes', label: 'To the pane on the right', keys: 'Ctrl+w l' },
+  { id: 'pane.cycle', group: 'Panes', label: 'To the next pane, round', keys: 'Ctrl+w w' },
+  { id: 'pane.close', group: 'Panes', label: 'Close the task or event pane (saves first)', keys: 'Ctrl+w c' },
+  { id: 'pane.editor', group: 'Panes', label: 'Show or hide the task or event pane (saves first)', keys: 'e' },
   { id: 'act.search', group: 'Act', label: 'Search', keys: '/' },
   { id: 'act.newTask', group: 'Act', label: 'New task', keys: 'n' },
   { id: 'act.help', group: 'Act', label: 'This list of shortcuts', keys: '?' },
@@ -55,7 +61,7 @@ export const COMMANDS: readonly Command[] = [
   { id: 'act.timer', group: 'Act', label: 'Start or stop the timer on the open task', keys: 't' },
 ];
 
-export const GROUPS: readonly Group[] = ['Leap', 'Go to', 'Scroll', 'Tasks', 'Act'];
+export const GROUPS: readonly Group[] = ['Leap', 'Go to', 'Scroll', 'Tasks', 'Panes', 'Act'];
 
 export const commandById = (id: string): Command | undefined => COMMANDS.find((c) => c.id === id);
 
@@ -73,6 +79,8 @@ export interface KeyboardSettings {
   on: boolean;
   /** Only the keys changed from the defaults. */
   keys: Partial<Record<CommandId, string>>;
+  /** Vim keys in multi-line text fields (lib/vim.pure.ts), apart from the switch above. Off when absent. */
+  vim?: boolean;
 }
 
 export const STORAGE_KEY = 'ganban.keyboard';
@@ -110,7 +118,8 @@ export interface KeyLike {
  */
 export function keyName(e: KeyLike): string | null {
   const k = e.key;
-  if (/^[A-Za-z]$/.test(k)) return k;
+  // The case comes from Shift, not from Caps Lock: with Caps Lock on, j is still j.
+  if (/^[A-Za-z]$/.test(k)) return e.shiftKey ? k.toUpperCase() : k.toLowerCase();
   const pos = /^Key([A-Z])$/.exec(e.code);
   if (pos) return e.shiftKey ? pos[1] : pos[1].toLowerCase();
   if (/^[\x21-\x7e]$/.test(k)) return k;
@@ -121,9 +130,72 @@ export function keyName(e: KeyLike): string | null {
   return null;
 }
 
-/** How a key shows in the list: `G` reads "Shift+G"; a sequence is its keys in turn. */
+/** Ctrl and a letter, as a binding names it: `Ctrl+w`. The letter by its place, as keyName. */
+const CHORD = /^Ctrl\+[a-z]$/;
+export const isChord = (k: string): boolean => CHORD.test(k);
+
+/**
+ * A key press with Ctrl (and no Cmd, Alt or Shift) on a letter: `Ctrl+w`, whatever the layout.
+ * Null for anything else. On a Mac this is the Control key, not Cmd.
+ */
+export function chordName(e: KeyLike & { ctrlKey: boolean; metaKey: boolean; altKey: boolean }): string | null {
+  if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return null;
+  const pos = /^Key([A-Z])$/.exec(e.code);
+  if (pos) return `Ctrl+${pos[1].toLowerCase()}`;
+  if (/^[a-zA-Z]$/.test(e.key)) return `Ctrl+${e.key.toLowerCase()}`;
+  return null;
+}
+
+/** How a key shows in the list: `G` reads "Shift+G", `Ctrl+w` "Ctrl+W"; a sequence is its keys in turn. */
 export function showKeys(keys: string): string[] {
-  return keys.split(' ').filter(Boolean).map((k) => (/^[A-Z]$/.test(k) ? `Shift+${k}` : k));
+  return keys
+    .split(' ')
+    .filter(Boolean)
+    .map((k) => (/^[A-Z]$/.test(k) ? `Shift+${k}` : isChord(k) ? `Ctrl+${k.slice(5).toUpperCase()}` : k));
+}
+
+/**
+ * Chords a browser keeps for itself (Ctrl+W closes the tab, Ctrl+T and Ctrl+N open one): a
+ * binding starting with one works in the desktop app only.
+ */
+const BROWSER_CHORDS = new Set(['Ctrl+w', 'Ctrl+t', 'Ctrl+n']);
+export const browserTakes = (keys: string): boolean => BROWSER_CHORDS.has(keys.split(' ')[0]);
+
+/**
+ * Whether a Ctrl chord may act now: it starts or is a binding, and no IME is composing. Unlike
+ * a single key it acts in a field too (moving between panes from the task you're typing in).
+ */
+export function chordActs(chord: string | null, f: Pick<TypingFacts, 'isComposing' | 'imeKey'>, map: Keymap): boolean {
+  if (!chord || f.isComposing || f.imeKey) return false;
+  return prefixes(map).has(chord) || commandFor(map, chord) != null;
+}
+
+// ----- the list's search box -----
+
+/** Lower case, accents dropped. */
+const fold = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/**
+ * Whether a shortcut matches the list's search: every word of the query in its name (any order,
+ * case, accents), or the query is its keys or starts them (`G`, `g h`, `Shift+G`, `Ctrl+W`, `ctrl+w h`,
+ * `gh`). An empty query matches all.
+ */
+export function shortcutMatches(name: string, keys: string, query: string): boolean {
+  const q = query.trim().replace(/\s+/g, ' ');
+  if (!q) return true;
+  const hay = fold(name);
+  if (fold(q).split(' ').every((w) => hay.includes(w))) return true;
+  const parts = keys.split(' ').filter(Boolean);
+  const forms = [parts, showKeys(keys)];
+  return forms.some((f) => {
+    const exact = [f.join(' '), f.join('')];
+    if (exact.includes(q)) return true;
+    // Shown forms (Shift+G, Ctrl+W) read the same in any case; the first of two keys may be the
+    // whole query (`g`: every go-to key).
+    const low = q.toLowerCase();
+    if (f === forms[1]) return exact.some((x) => x.toLowerCase() === low) || (f.length > 1 && f[0].toLowerCase() === low);
+    return f.length > 1 && f[0] === q;
+  });
 }
 
 // ----- is this typing? -----
@@ -169,11 +241,11 @@ export function typingReason(f: TypingFacts): string | null {
 
 // ----- rebinding and clashes -----
 
-/** A binding is one or two key names, space-separated. */
+/** A binding is one or two key names, space-separated; a name is a sign or a Ctrl chord. */
 export function validKeys(keys: unknown): keys is string {
   if (typeof keys !== 'string') return false;
   const parts = keys.split(' ');
-  return parts.length >= 1 && parts.length <= 2 && parts.every((p) => /^[\x21-\x7e]$/.test(p));
+  return parts.length >= 1 && parts.length <= 2 && parts.every((p) => /^[\x21-\x7e]$/.test(p) || CHORD.test(p));
 }
 
 /** Whether two bindings can't both stand: the same keys, or one starts the other. */
@@ -201,8 +273,8 @@ export type Rebind = { ok: true; settings: KeyboardSettings } | { ok: false; err
 export function rebind(s: KeyboardSettings, id: CommandId, keys: string): Rebind {
   const c = commandById(id);
   if (!c) return { ok: false, error: 'There is no such shortcut.' };
-  if (!validKeys(keys)) return { ok: false, error: 'Use one or two keys: a letter, a digit or a sign.' };
-  if (id === 'leap' && keys.includes(' ')) return { ok: false, error: 'The leader is one key.' };
+  if (!validKeys(keys)) return { ok: false, error: 'Use one or two keys: a letter, a digit, a sign or Ctrl and a letter.' };
+  if (id === 'leap' && (keys.includes(' ') || isChord(keys))) return { ok: false, error: 'The leader is one key, without Ctrl.' };
   const map = keymapOf(s);
   const other = clashWith(map, id, keys);
   if (other) {
@@ -226,12 +298,12 @@ export function parseSettings(raw: string | null | undefined): KeyboardSettings 
     return DEFAULT_SETTINGS;
   }
   if (!v || typeof v !== 'object') return DEFAULT_SETTINGS;
-  const o = v as { on?: unknown; keys?: unknown; leader?: unknown };
+  const o = v as { on?: unknown; keys?: unknown; leader?: unknown; vim?: unknown };
   const keys: Partial<Record<CommandId, string>> = {};
   if (o.keys && typeof o.keys === 'object') {
     for (const [id, k] of Object.entries(o.keys as Record<string, unknown>)) {
       const c = commandById(id);
-      if (c && validKeys(k) && !(id === 'leap' && k.includes(' '))) keys[c.id] = k;
+      if (c && validKeys(k) && !(id === 'leap' && (k.includes(' ') || isChord(k)))) keys[c.id] = k;
     }
   }
   // An older value kept the leader on its own.
@@ -244,11 +316,11 @@ export function parseSettings(raw: string | null | undefined): KeyboardSettings 
     for (const id of bad) delete keys[id];
   }
   for (const id of Object.keys(keys) as CommandId[]) if (keys[id] === commandById(id)!.keys) delete keys[id];
-  return { on: o.on === true, keys };
+  return o.vim === true ? { on: o.on === true, keys, vim: true } : { on: o.on === true, keys };
 }
 
 export function serializeSettings(s: KeyboardSettings): string {
-  return JSON.stringify({ v: 1, on: s.on, keys: s.keys });
+  return JSON.stringify({ v: 1, on: s.on, keys: s.keys, ...(s.vim ? { vim: true } : {}) });
 }
 
 /** The first keys of every two-key binding: pressing one waits for the second. */

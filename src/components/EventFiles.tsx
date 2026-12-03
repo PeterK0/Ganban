@@ -7,6 +7,7 @@ import { useDataPulse } from '../lib/livePulse';
 import { fmtBytes, retryFailedUploads, useUploadSummary, useUploads } from '../lib/uploads';
 import type { EventAttachment } from '../types';
 import { useHostApi } from '../lib/hostApi';
+import { useOpenFile } from '../lib/openFile';
 
 type Item = { file: File | DiskFile; relPath?: string };
 
@@ -24,7 +25,8 @@ interface Props {
  * event opens and downloads them.
  */
 export default function EventFiles({ eventId, eventTitle, onCount }: Props) {
-  const { hasDaemon, getEventFiles, uploadEventFile, deleteEventFile, openEventFile, downloadEventFile } = useHostApi();
+  const { hasDaemon, getEventFiles, uploadEventFile, deleteEventFile, downloadEventFile } = useHostApi();
+  const openFile = useOpenFile();
   const group = `event:${eventId}`;
   const online = hasDaemon();
   const [files, setFiles] = useState<EventAttachment[]>([]);
@@ -245,7 +247,7 @@ export default function EventFiles({ eventId, eventTitle, onCount }: Props) {
             return (
               <div key={f.id} className="g-frow flex items-center gap-2 py-1.5">
                 <button
-                  onClick={() => void openEventFile(f.id, f.file_name)}
+                  onClick={() => openFile({ kind: 'event', id: f.id, name: f.file_name, type: f.file_type, size: f.size_bytes })}
                   className="flex-1 min-w-0 text-left hover:text-gold"
                   title={`Open ${path}`}
                 >

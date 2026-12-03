@@ -9,6 +9,8 @@ import CalendarView from "./components/CalendarView";
 import ContactsView from "./components/ContactsView";
 import ThemeProvider from "./components/ThemeProvider";
 import { openAppWindow } from "./lib/windows";
+import { onOpenFile } from "./lib/openFile";
+import { hasUnsavedEdits, UNSAVED_CLOSE } from "./components/viewer/TextView";
 import ProfileGate from "./components/ProfileGate";
 import FirstRunScreen from "./components/FirstRunScreen";
 import AtlasView from "./components/AtlasView";
@@ -116,8 +118,14 @@ function App() {
   // after the workspace changed closes it instead (every item it holds is tagged).
   const searchDetail = useDetailStack({
     scope: 'search',
-    beforeShow: (t) => t.kind === 'day' || targetWorkspace(t) === getActiveWorkspaceId(),
+    // A file is read from its own host (the viewer), whatever is active.
+    beforeShow: (t) => t.kind === 'day' || t.kind === 'file' || targetWorkspace(t) === getActiveWorkspaceId(),
   });
+  // A file opened outside a pane (the Files tab, a link in a comment) opens here (lib/openFile).
+  useEffect(() => onOpenFile((file) => searchDetail.open({ kind: 'file', file })), [searchDetail.open]);
+  // A file can fill the view instead of the side pane's width, for room to read.
+  const [paneFill, setPaneFill] = useState(false);
+  const fillPane = paneFill && searchDetail.current?.kind === 'file';
   // The search drawer shares the side pane's width (docs/dev/GILT.md).
   const sidePane = useResizableWidth('side-pane', { side: 'right', min: 340, max: 900, defaultWidth: 420 });
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -681,11 +689,17 @@ function App() {
       if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
       const t = e.target instanceof Element ? e.target : null;
       if (t?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="listbox"], [role="menu"], [role="dialog"], [aria-expanded="true"]')) return;
-      searchRef.current.close();
+      void closeSearchPane();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [searchOpen]);
+  /** Esc or a click beside the pane: a file with unsaved edits asks first. */
+  const closeSearchPane = async () => {
+    const cur = searchRef.current.current;
+    if (cur?.kind === 'file' && hasUnsavedEdits(cur.file) && !(await confirmDialog(UNSAVED_CLOSE))) return;
+    searchRef.current.close();
+  };
   /** Close the pane and let its editors save (to the host they read from) before going on. */
   const leaveSearchPane = async () => {
     if (!searchRef.current.current) return;
@@ -701,7 +715,7 @@ function App() {
    * afresh; another workspace's at its own place, which makes that workspace active. Every
    * item is tagged with its workspace, so the pane never shows it against another host. */
   const openResult = async (target: DetailTarget, opts?: { commentId?: number }, retried = false): Promise<void> => {
-    if (target.kind === 'day') return void searchDetail.open(target);
+    if (target.kind === 'day' || target.kind === 'file') return void searchDetail.open(target);
     const seq = ++openSeq.current;
     const live = () => seq === openSeq.current;
     const item = target.kind === 'task' ? target.task : target.kind === 'event' ? target.event : target.project;
@@ -1287,6 +1301,8 @@ function App() {
           ref={topBarRef}
           className="relative z-30 flex-none flex items-center gap-3 px-4 h-[60px] bg-crust border-b border-gilt-a whitespace-nowrap"
           style={titleInset ? { paddingLeft: titleInset } : undefined}
+          // The traffic lights' room: no leap label goes there (components/keyboard).
+          data-title-inset={titleInset || undefined}
           // The bar's empty areas move the window (double-click zooms, as on
           // macOS); its buttons stay buttons. Ignored outside the desktop app.
           data-tauri-drag-region
@@ -1335,7 +1351,7 @@ function App() {
               </button>
               {wsMenuOpen && (
                 <>
-                  <div className="fixed inset-0 z-40" onClick={() => setWsMenuOpen(false)} />
+                  <div className="fixed inset-0 z-40" onClick={() => setWsMenuOpen(false)} data-dismiss />
                   <div className="g-card absolute left-0 top-full mt-2 z-50 w-64 shadow-2xl p-2 whitespace-normal">
                     <div className="g-deco px-2 pt-1 pb-1.5 text-[11px] font-semibold text-subtext-0">Default workspace</div>
                     {listWorkspaces().map((ws) => {
@@ -1514,7 +1530,7 @@ function App() {
             className="bg-crust border-r border-gilt-b"
           >
             {sidebar.collapsed ? (
-              <nav className="h-full flex flex-col" aria-label="Main">
+              <nav className="h-full flex flex-col" aria-label="Main" data-kb-pane="sidebar">
                 <div className="flex-none flex flex-col items-center gap-1 pt-3.5 pb-2.5">
                   {NAV.map((n) => {
                     const on = currentView === n.view;
@@ -1586,7 +1602,7 @@ function App() {
                 </div>
               </nav>
             ) : (
-              <nav className="h-full flex flex-col" aria-label="Main">
+              <nav className="h-full flex flex-col" aria-label="Main" data-kb-pane="sidebar">
                 <div className="flex-none flex flex-col gap-0.5 px-3 pt-3.5 pb-2.5">
                   {NAV.map((n) => {
                     const on = currentView === n.view;
@@ -1751,16 +1767,17 @@ function App() {
             scrim on the content only. A click on the scrim or Esc closes it. */}
         {searchDetail.current && (
           <>
-            <div className="absolute inset-0 z-[25] bg-crust/40" onMouseDown={() => searchDetail.close()} aria-hidden="true" />
+            <div className="absolute inset-0 z-[25] bg-crust/40" onMouseDown={() => void closeSearchPane()} aria-hidden="true" />
             <div
               ref={searchPaneRef}
               data-search-pane
               className="absolute right-0 inset-y-0 max-w-full z-[25] bg-surface-0 border-l border-gilt-a shadow-2xl"
-              style={{ width: sidePane.width }}
+              style={{ width: fillPane ? '100%' : sidePane.width }}
             >
-              <PaneHandle side="right" dragging={sidePane.dragging} handleProps={sidePane.handleProps} />
+              {!fillPane && <PaneHandle side="right" dragging={sidePane.dragging} handleProps={sidePane.handleProps} />}
               <DetailPane
                 controller={searchDetail}
+                fill={{ on: paneFill, toggle: () => setPaneFill((f) => !f) }}
                 flush={searchFlush}
                 onChanged={() => loadResourceCounts()}
                 onOpenProject={(project) => {

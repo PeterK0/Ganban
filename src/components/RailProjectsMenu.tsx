@@ -90,7 +90,7 @@ export default function RailProjectsMenu({
   // closes it wherever focus is.
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: PointerEvent) => {
+    const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
       if (panelRef.current?.contains(t) || triggerRef.current?.contains(t)) return;
       close(false);
@@ -102,8 +102,11 @@ export default function RailProjectsMenu({
       close(true);
     };
     document.addEventListener('pointerdown', onDown, true);
+    // A leap's press (components/keyboard) is a mouse press only.
+    document.addEventListener('mousedown', onDown, true);
     document.addEventListener('keydown', onEsc);
     return () => {
+      document.removeEventListener('mousedown', onDown, true);
       document.removeEventListener('pointerdown', onDown, true);
       document.removeEventListener('keydown', onEsc);
     };

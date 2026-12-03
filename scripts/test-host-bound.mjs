@@ -25,7 +25,7 @@ const rel = (p) => relative(root, p).split('\\').join('/');
 const ROOTS = ['src/components/TaskEditor.tsx', 'src/components/EventEditor.tsx', 'src/components/ProjectDetailPanel.tsx'];
 
 /** The modules whose exports make requests. Their calls come through the bound API. */
-const CALLING = new Set(['src/lib/api.ts', 'src/lib/daemon.ts', 'src/lib/eventSeries.ts', 'src/lib/eventCopy.ts', 'src/lib/emoji.ts', 'src/lib/giphy.ts', 'src/lib/shell.ts']);
+const CALLING = new Set(['src/lib/api.ts', 'src/lib/daemon.ts', 'src/lib/eventSeries.ts', 'src/lib/eventCopy.ts', 'src/lib/emoji.ts', 'src/lib/giphy.ts', 'src/lib/shell.ts', 'src/lib/fileAccess.ts']);
 
 /** Exports of the calling modules that make no request and read no transport. */
 const PURE = new Set([
@@ -40,6 +40,8 @@ const PURE = new Set([
   'GifsNotConfigured', 'getGiphyKey', 'setGiphyKey',
   // lib/shell (what this device is; a local path on it)
   'shellOverride', 'setShellOverride', 'preferredShell', 'isStandaloneDisplay', 'hasFilePaths', 'hasHostControls', 'revealLocalPath',
+  // lib/fileAccess (the refusal codes and caps it re-exports)
+  'FILE_CHANGED', 'FILE_TOO_LARGE', 'NOT_TEXT', 'TEXT_CAP_DEFAULT', 'TEXT_MAX_BYTES',
 ]);
 
 /** Other modules the trees import that import a calling module, and why that is safe. */

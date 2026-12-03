@@ -128,9 +128,11 @@ interface EventEditorProps {
   onDuplicated?: (event: Event) => void;
   /** Fill the parent (used inside DetailPane) instead of a fixed-width rail. */
   fill?: boolean;
+  /** Filled with the editor's save, for a pane that hides it (it stays mounted) and must save first. */
+  flushOnClose?: { current: (() => Promise<void>) | null };
 }
 
-export default function EventEditor({ event, occurrence = null, onReplaced, onSave, onDelete, onOpenTask, onDuplicated, fill = false }: EventEditorProps) {
+export default function EventEditor({ event, occurrence = null, onReplaced, onSave, onDelete, onOpenTask, onDuplicated, fill = false, flushOnClose }: EventEditorProps) {
   // The workspace the open event lives on: its tag, else the one active when it opened (ids
   // repeat across hosts). Every call this editor and everything inside it makes goes there
   // (lib/hostApi.ts), even after another workspace becomes active.
@@ -331,7 +333,10 @@ export default function EventEditor({ event, occurrence = null, onReplaced, onSa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form]);
 
-  // Closing the editor (or the app restarting into an update) saves what's open.
+  // Closing the editor (or the app restarting into an update) saves what's open; so does
+  // hiding its pane (flushOnClose), where it stays mounted.
+  const flushRef = useRef<() => Promise<void>>(async () => {});
+  if (flushOnClose) flushOnClose.current = () => flushRef.current();
   useEffect(() => {
     const flush = async () => {
       // The page is going away: an update still in flight would be cut off,
@@ -345,6 +350,7 @@ export default function EventEditor({ event, occurrence = null, onReplaced, onSa
         await again;
       }
     };
+    flushRef.current = flush;
     const offRestart = onBeforeRestart(flush);
     return () => {
       offRestart();

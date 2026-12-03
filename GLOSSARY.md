@@ -71,6 +71,12 @@ _Avoid_: public file, shared file (a "shared" file is one stored on the host, as
 The host's second listener, which serves only share links and is the one part published to the internet (ADR 0006).
 _Avoid_: public server, gateway
 
+**File ticket**:
+A URL that opens one stored file for one team member for a few minutes, so a player (video, audio, a PDF) can fetch
+it without the sign-in. Made on the host for whoever may read the file, and checked again on every request
+(`crates/server/src/file_bytes.rs`).
+_Avoid_: share link (that's for someone outside the team), download token (a device token is a sign-in)
+
 **Update channel**:
 What a build of the apps is, fixed when it's built: `host` (built by a host), `github` (built for the repo's GitHub
 Releases) or none (a dev build). It sets the default **update source** (ADR 0008, ADR 0011).
@@ -96,6 +102,12 @@ The resizable panel on the right of Home, the calendar and a project's tasks tha
 in an editor. Its width is shared by every view and remembered per device.
 _Avoid_: drawer, inspector, detail panel
 
+**File viewer**:
+A stored file shown inside Ganban, in the side pane or a window of its own: Markdown and text (editable), code, web
+pages (sealed: no access to Ganban, scripts off until switched on), PDFs, images, video and audio. It opens from
+wherever a file is listed or linked. In the Files tab it covers the file details; it can widen or fill the view.
+_Avoid_: preview (that is the small image in the file details), file reader
+
 **Leap**:
 Working without the mouse: press the leader key and everything in view that can be clicked or typed into gets a
 two-letter label, named after it where it can be (Tasks = TA); type the label and that thing does what a click would.
@@ -106,6 +118,12 @@ _Avoid_: hints, jump, link hints, quick nav
 **Leader key**:
 The key that starts leap: `f` unless changed in Settings › Keyboard. It never acts while the focus is in a field.
 _Avoid_: hotkey, prefix (a prefix is the first key of a two-key shortcut such as `g h`)
+
+**Vim keys** (in text fields):
+Neovim's modes and keys inside a multi-line field (a description, a comment, a note, a chat box), switched on apart
+from the single keys in Settings › Keyboard, per device. A field starts in Insert; Esc gives Normal, Esc again leaves
+the field. The field's register and undo are its own.
+_Avoid_: vim mode (the mode is Normal, Insert or Visual), modal editing
 
 ### Tasks
 

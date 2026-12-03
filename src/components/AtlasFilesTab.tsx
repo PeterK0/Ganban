@@ -24,6 +24,7 @@ import { atlasEntries, type AtlasEntry } from '../lib/atlasFiles.pure';
 import type { Project } from '../types';
 import { useContextMenu, type MenuItem } from './ContextMenu';
 import ScrollArea from './ScrollArea';
+import { useOpenFile } from '../lib/openFile';
 
 // Atlas › Files — the file BROWSER over every project's host-stored files.
 // Folder tree from rel_paths + explicit (possibly empty) folders, breadcrumbs,
@@ -113,6 +114,7 @@ export default function AtlasFilesTab() {
   const [newFolderDraft, setNewFolderDraft] = useState<string | null>(null); // null = row hidden
   const menu = useContextMenu();
   const canOpen = isTauri() && !isMobilePlatform();
+  const openInApp = useOpenFile();
   const onHostMachine = servingFromThisMachine();
 
   useEffect(() => {
@@ -236,10 +238,16 @@ export default function AtlasFilesTab() {
     if (e.onDevice) return;
     void (e.kind === 'project' ? downloadProjectFile(e.id, e.name) : downloadSharedFile(e.id, e.name)).catch(err);
   };
+  // Open: a host copy in Ganban's viewer (lib/openFile); a this-device one in its folder.
   const openFile = (e: Entry) => {
     if (e.onDevice) return void revealOnDevice(e);
+    openInApp({ ws: project?.workspaceId, kind: e.kind, id: e.id, name: e.name, size: e.size });
+  };
+  const openWithSystem = (e: Entry) => {
     void (e.kind === 'project' ? openProjectFile(e.id, e.name) : openSharedFile(e.id, e.name)).catch(err);
   };
+  /** Whether Open does something here: the viewer for a host copy, the folder on the desktop. */
+  const opens = (e: Entry) => !e.onDevice || canOpen;
   /** Show a this-device file at its saved path (or the nearest folder that's left). */
   const revealOnDevice = async (e: Entry) => {
     if (!e.filePath) return;
@@ -348,7 +356,8 @@ export default function AtlasFilesTab() {
     const many = targets.length > 1;
     const movable = targets.filter((t) => t.kind === 'project');
     const items: MenuItem[] = [];
-    if (!many && canOpen) items.push({ label: e.onDevice ? 'Show in folder' : 'Open', icon: '↗', onClick: () => openFile(e) });
+    if (!many && opens(e)) items.push({ label: e.onDevice ? 'Show in folder' : 'Open', icon: '↗', onClick: () => openFile(e) });
+    if (!many && canOpen && !e.onDevice) items.push({ label: 'Open with system app', icon: '⧉', onClick: () => openWithSystem(e) });
     const dl = downloadable(targets);
     if (dl.length > 0) {
       items.push({
@@ -566,7 +575,7 @@ export default function AtlasFilesTab() {
                   <button
                     key={e.key}
                     onClick={(ev) => clickEntry(e, ev)}
-                    onDoubleClick={() => (canOpen ? openFile(e) : download(e))}
+                    onDoubleClick={() => (opens(e) ? openFile(e) : download(e))}
                     onContextMenu={(ev) => {
                       if (!selected.has(e.key)) clickEntry(e, ev);
                       menu.open(ev, entryMenu(e));
@@ -604,7 +613,7 @@ export default function AtlasFilesTab() {
                   <button
                     key={e.key}
                     onClick={(ev) => clickEntry(e, ev)}
-                    onDoubleClick={() => (canOpen ? openFile(e) : download(e))}
+                    onDoubleClick={() => (opens(e) ? openFile(e) : download(e))}
                     onContextMenu={(ev) => {
                       if (!selected.has(e.key)) clickEntry(e, ev);
                       menu.open(ev, entryMenu(e));
@@ -738,7 +747,7 @@ export default function AtlasFilesTab() {
                     <div className="flex justify-between gap-2"><span className="text-subtext-0 shrink-0">Project</span><span className="text-text truncate">{project?.name ?? '—'}</span></div>
                   </div>
                   <div className="space-y-1.5 pt-3 border-t border-gilt-b">
-                    {canOpen && (
+                    {opens(detail) && (
                       <button onClick={() => openFile(detail)} className="g-btn g-btn-pri g-btn-sm w-full">
                         {detail.onDevice ? 'Show in folder' : 'Open'}
                       </button>

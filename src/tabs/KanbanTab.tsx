@@ -367,6 +367,7 @@ export default function KanbanTab({ projectId }: { projectId: number }) {
           <div className="flex-1" />
           <button
             onClick={() => setDetailOpen((v) => !v)}
+            data-kb="editor-toggle"
             className="g-btn g-btn-ghost g-btn-sm"
             title={detailOpen ? 'Hide the detail pane' : 'Show the detail pane'}
           >
@@ -527,7 +528,8 @@ export default function KanbanTab({ projectId }: { projectId: number }) {
           <DetailPane
             controller={detail}
             onChanged={load}
-            onClose={() => setDetailOpen(false)}
+          hidden={!detailOpen}
+          onClose={() => setDetailOpen(false)}
             emptyHint="Click a card to view and edit it here. Drag cards between columns to change status."
           />
         </div>

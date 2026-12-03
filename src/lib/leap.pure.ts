@@ -4,7 +4,7 @@
 // second letter, cancelling; the `g` sequences and their timeout). The DOM side lives in
 // src/components/keyboard/. Tested by scripts/test-leap.mjs.
 
-import { commandFor, prefixes, type CommandId, type Keymap } from './keymap.pure';
+import { commandFor, isChord, prefixes, type CommandId, type Keymap } from './keymap.pure';
 
 // ----- labels -----
 
@@ -141,7 +141,9 @@ export function press(state: KeyState, key: string | null, map: Keymap): Step {
     return { state: IDLE, effect: { kind: 'cancel' } };
   }
   if (state.mode === 'prefix') {
-    const command = key && key !== 'Escape' ? commandFor(map, `${state.prefix} ${key}`) : null;
+    // After a Ctrl chord, the second key may come with Ctrl still held (Ctrl+w Ctrl+h, as in vim).
+    const bare = key && isChord(state.prefix) && isChord(key) ? key.slice(5) : null;
+    const command = key && key !== 'Escape' ? commandFor(map, `${state.prefix} ${key}`) ?? (bare ? commandFor(map, `${state.prefix} ${bare}`) : null) : null;
     if (command) return { state: IDLE, effect: { kind: 'run', command } };
     return { state: IDLE, effect: { kind: 'cancel' } };
   }
@@ -166,6 +168,25 @@ export function timeout(state: KeyState): Step {
   return { state: IDLE, effect: { kind: 'cancel' } };
 }
 
+// ----- the panes -----
+
+/** The window's panes, left to right: the sidebar, the content, the open task or event. */
+export type PaneId = 'sidebar' | 'main' | 'side';
+export type PaneMove = 'left' | 'right' | 'cycle';
+
+/**
+ * The pane a move lands on. `panes` are those shown, left to right; `from` is where you are
+ * (null: nowhere yet, as the content). Left and right stop at the ends, as in vim; cycle goes
+ * round. Null when there is no pane.
+ */
+export function paneStep(panes: readonly PaneId[], from: PaneId | null, move: PaneMove): PaneId | null {
+  if (!panes.length) return null;
+  let at = from ? panes.indexOf(from) : -1;
+  if (at < 0) at = Math.max(panes.indexOf('main'), 0);
+  if (move === 'cycle') return panes[(at + 1) % panes.length];
+  return panes[Math.min(Math.max(at + (move === 'right' ? 1 : -1), 0), panes.length - 1)];
+}
+
 // ----- where the labels go -----
 
 export interface Rect {
@@ -182,13 +203,20 @@ export interface PlaceTarget {
   ink?: Rect;
 }
 
-export type Place = 'left' | 'above' | 'below' | 'right' | 'inside' | 'edge' | 'near';
+export type Place = 'left' | 'above' | 'below' | 'right' | 'inside' | 'edge' | 'near' | 'low' | 'high';
 
 export interface Placed {
   /** The label's box (its ring included), in window pixels. */
   left: number;
   top: number;
   place: Place;
+}
+
+export interface View {
+  width: number;
+  height: number;
+  /** Where no label may go: the window's own controls (the Mac's traffic lights over the top bar). */
+  avoid?: readonly Rect[];
 }
 
 /** A label's box with its ring: two letters on a small chip. */
@@ -198,29 +226,71 @@ export const LABEL_H = 17;
 const GAP = 1;
 /** How far a label on a long target's edge may reach over the start of its text (a gem, an icon). */
 const EDGE_SLACK = 4;
+/** A row: targets this low at most, their middles this close, the gaps between them this wide at most. */
+const ROW_MAX_H = 48;
+const ROW_MID = 3;
+const ROW_GAP = 160;
 
 const hits = (a: Rect, b: Rect): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 const holds = (outer: Rect, inner: Rect): boolean =>
   outer.left <= inner.left && outer.top <= inner.top && outer.right >= inner.right && outer.bottom >= inner.bottom;
 
 /**
- * Where each target's label goes, so that no two labels overlap and no label covers another
- * target, nor the text or glyph of its own where a free place exists. Places are tried in a
- * fixed order (left of the target, over the edge of a long one if its text leaves room, above,
- * below, right of a short one, then a corner inside it), the targets in
- * the order given, so the same screen always gives the same places; in a dense row, the labels
- * then alternate above and below by themselves. `free(i, box)` says whether a box outside
- * target i covers nothing else on the page (the DOM side asks the page; default: all free).
- *
- * When no free place is left: a glyph button (too narrow to hold its label beside its glyph)
- * takes a place over the page's other content; anything else covers its own edge, then a place
- * nearby; never another target nor another label, unless the window is truly full.
+ * The rows among the targets: two or more low targets side by side on one line (their middles
+ * within a few pixels, each gap under 160 px): the top bar, a tab strip, a toolbar, the status
+ * chips. Each row's targets by index, left to right.
  */
-export function placeLabels(
-  targets: readonly PlaceTarget[],
-  view: { width: number; height: number },
-  free: (i: number, box: Rect) => boolean = () => true,
-): Placed[] {
+export function rowsOf(targets: readonly PlaceTarget[]): number[][] {
+  const mid = (i: number) => (targets[i].rect.top + targets[i].rect.bottom) / 2;
+  const low = targets.map((_, i) => i).filter((i) => {
+    const h = targets[i].rect.bottom - targets[i].rect.top;
+    return h > 0 && h <= ROW_MAX_H;
+  });
+  low.sort((a, b) => mid(a) - mid(b) || targets[a].rect.left - targets[b].rect.left);
+  const lines: number[][] = [];
+  for (const i of low) {
+    const line = lines[lines.length - 1];
+    if (line && Math.abs(mid(i) - mid(line[0])) <= ROW_MID) line.push(i);
+    else lines.push([i]);
+  }
+  const rows: number[][] = [];
+  for (const line of lines) {
+    line.sort((a, b) => targets[a].rect.left - targets[b].rect.left || a - b);
+    let row: number[] = [];
+    for (const i of line) {
+      const prev = row[row.length - 1];
+      const gap = prev == null ? 0 : targets[i].rect.left - targets[prev].rect.right;
+      if (prev != null && (gap < 0 || gap > ROW_GAP)) {
+        if (row.length > 1) rows.push(row);
+        row = [];
+      }
+      row.push(i);
+    }
+    if (row.length > 1) rows.push(row);
+  }
+  return rows;
+}
+
+/**
+ * Where each target's label goes, so that no two labels overlap and no label covers another
+ * target, nor the text or glyph of its own where a free place exists, nor the window's own
+ * controls (`view.avoid`). The same screen always gives the same places.
+ *
+ * A row of targets side by side (rowsOf: the top bar, a tab strip, a toolbar; rows apart on the
+ * same line first try one line together) keeps its labels on one line, all on the same side at the same height: left of each, above the row, below it,
+ * over its bottom edge, over its top edge, or inside each target at its start, the first of
+ * these where every label fits; a label may shift right of its target's start to clear the one
+ * before it. Only a row too dense for one line (labels wider than its targets) is placed target
+ * by target.
+ *
+ * A target on its own tries, in order: left of it, over the edge of a long one if its text leaves
+ * room, above, below, right of a short one, then a corner inside it. `free(i, box)` says whether
+ * a box beside target i covers nothing else on the page (the DOM side asks the page; default:
+ * all free). When no free place is left: a glyph button (too narrow to hold its label beside its
+ * glyph) takes a place over the page's other content; anything else covers its own edge, then a
+ * place nearby; never another target nor another label, unless the window is truly full.
+ */
+export function placeLabels(targets: readonly PlaceTarget[], view: View, free: (i: number, box: Rect) => boolean = () => true): Placed[] {
   const W = LABEL_W, H = LABEL_H;
   const placed: Rect[] = [];
   const out: Placed[] = [];
@@ -228,17 +298,97 @@ export function placeLabels(
   // (a card around its buttons), whose box a label must be able to sit in.
   const reach = 2 * (W + H);
   const near = (r: Rect, s: Rect) => s.left < r.right + reach && r.left < s.right + reach && s.top < r.bottom + reach && r.top < s.bottom + reach;
-  const inView = (b: Rect) => b.left >= 0 && b.top >= 0 && b.right <= view.width && b.bottom <= view.height;
+  const avoid = view.avoid ?? [];
+  const inView = (b: Rect) => b.left >= 0 && b.top >= 0 && b.right <= view.width && b.bottom <= view.height && !avoid.some((a) => hits(b, a));
   const box = (left: number, top: number): Rect => ({ left: Math.round(left), top: Math.round(top), right: Math.round(left) + W, bottom: Math.round(top) + H });
+  // Clipped to the window: a target half out of view gets a label on the part that shows.
+  const clip = (t: PlaceTarget): Rect => ({
+    left: Math.max(t.rect.left, 0),
+    top: Math.max(t.rect.top, 0),
+    right: Math.min(t.rect.right, view.width),
+    bottom: Math.min(t.rect.bottom, view.height),
+  });
+  const take = (i: number, p: Place, b: Rect) => {
+    placed.push(b);
+    out[i] = { left: b.left, top: b.top, place: p };
+  };
 
+  // ----- a row: one line for all its labels -----
+  // Rows on the same line (the top bar's left and right ends, apart by its read-outs) try one
+  // line together first, so the whole bar reads on one line; then each alone.
+  const rows = rowsOf(targets);
+  const midOf = (row: number[]) => (targets[row[0]].rect.top + targets[row[0]].rect.bottom) / 2;
+  const lineRows: number[][][] = [];
+  for (const row of [...rows].sort((a, b) => midOf(a) - midOf(b))) {
+    const last = lineRows[lineRows.length - 1];
+    if (last && Math.abs(midOf(row) - midOf(last[0])) <= ROW_MID) last.push(row);
+    else lineRows.push([row]);
+  }
+  const rowOf = new Map<number, number[][]>();
+  for (const line of lineRows) for (const row of line) for (const i of row) rowOf.set(i, line);
+  const placeRow = (row: number[]): boolean => {
+    const rs = row.map((i) => clip(targets[i]));
+    const top = Math.min(...rs.map((r) => r.top));
+    const bottom = Math.max(...rs.map((r) => r.bottom));
+    const midY = (rs[0].top + rs[0].bottom) / 2 - H / 2;
+    const span: Rect = { left: rs[0].left, top, right: rs[rs.length - 1].right, bottom };
+    const others = targets.map((o, j) => ({ o, j })).filter(({ o, j }) => !row.includes(j) && near(span, o.rect));
+    const start = (r: Rect) => (r.right - r.left > W + 8 ? r.left : (r.left + r.right) / 2 - W / 2);
+    const lines: [Place, number, (r: Rect) => number][] = [
+      ['left', midY, (r) => r.left - W - GAP],
+      ['above', top - H - GAP, start],
+      ['below', bottom + GAP, start],
+      ['low', bottom - Math.ceil(H / 2), start],
+      ['high', top - Math.floor(H / 2), start],
+      ['inside', midY, (r) => r.left + GAP],
+    ];
+    let best: { place: Place; boxes: Rect[]; soft: number } | null = null;
+    for (const [place, y, x0] of lines) {
+      const boxes: Rect[] = [];
+      let soft = 0;
+      let ok = true;
+      for (let k = 0; k < row.length && ok; k++) {
+        const i = row[k], r = rs[k];
+        const prev = boxes[k - 1];
+        let x = x0(r);
+        if (prev && x < prev.right + GAP) {
+          // Left of each target: no room to shift. Elsewhere: shift right, while still over it.
+          if (place === 'left') ok = false;
+          x = prev.right + GAP;
+        }
+        const b = box(x, y);
+        if (!ok || b.left >= r.right + GAP || !inView(b)) ok = false;
+        else if (placed.some((p) => hits(b, p))) ok = false;
+        else if (others.some(({ o }) => hits(b, o.rect) && !holds(o.rect, targets[i].rect))) ok = false;
+        // Another target of the row (the label is wider than its own).
+        else if (row.some((j) => j !== i && hits(b, targets[j].rect))) ok = false;
+        else {
+          const over = place === 'low' || place === 'high' || place === 'inside';
+          if (!free(i, b) || (over && hits(b, targets[i].ink ?? targets[i].rect))) soft++;
+          boxes.push(b);
+        }
+      }
+      if (!ok) continue;
+      if (!best || soft < best.soft) best = { place, boxes, soft };
+      if (soft === 0) break;
+    }
+    if (!best) return false;
+    row.forEach((i, k) => take(i, best!.place, best!.boxes[k]));
+    return true;
+  };
+
+  const rowDone = new Set<number[][]>();
   targets.forEach((t, i) => {
-    // Clipped to the window: a target half out of view gets a label on the part that shows.
-    const r: Rect = {
-      left: Math.max(t.rect.left, 0),
-      top: Math.max(t.rect.top, 0),
-      right: Math.min(t.rect.right, view.width),
-      bottom: Math.min(t.rect.bottom, view.height),
-    };
+    if (out[i]) return;
+    const line = rowOf.get(i);
+    if (line && !rowDone.has(line)) {
+      rowDone.add(line);
+      const all = line.flat().sort((a, b) => targets[a].rect.left - targets[b].rect.left || a - b);
+      if (line.length > 1 && placeRow(all)) return;
+      for (const row of line) placeRow(row);
+      if (out[i]) return;
+    }
+    const r = clip(t);
     const ink = t.ink ?? t.rect;
     const others: Rect[] = [];
     targets.forEach((o, j) => {
@@ -277,10 +427,6 @@ export function placeLabels(
     const inkFree = (b: Rect) => !hits(b, ink);
 
     const labels = labelsNear();
-    const take = (p: Place, b: Rect) => {
-      placed.push(b);
-      out.push({ left: b.left, top: b.top, place: p });
-    };
     const first = (list: [Place, Rect][], ok: (b: Rect) => boolean) => list.find(([, b]) => clearOf(b, labels) && ok(b));
 
     // 1. A free place: outside, on nothing else; or inside, beside its text.
@@ -291,14 +437,14 @@ export function placeLabels(
       (short ? undefined : first([edge], (b) => !hits(b, { ...ink, left: ink.left + EDGE_SLACK }))) ??
       first(outside.slice(1), (b) => free(i, b)) ??
       first(inside, inkFree);
-    if (clean) return take(clean[0], clean[1]);
+    if (clean) return take(i, clean[0], clean[1]);
     // 2. A glyph button: a place outside over other content rather than over its glyph.
     const glyph = Math.min(ink.right, r.right) - Math.max(ink.left, r.left) < 2 * W;
     const over = glyph ? first(outside, () => true) : undefined;
-    if (over) return take(over[0], over[1]);
+    if (over) return take(i, over[0], over[1]);
     // 3. Its own edge, over its text.
     const own = first([edge, ...inside.filter((x) => x !== edge)], () => true);
-    if (own) return take(own[0], own[1]);
+    if (own) return take(i, own[0], own[1]);
     // 4. The nearest free spot around it (farther than the neighbours looked at so far).
     const all = targets.filter((o, j) => j !== i && !holds(o.rect, t.rect)).map((o) => o.rect);
     for (let d = 1; d <= 6; d++) {
@@ -309,10 +455,10 @@ export function placeLabels(
         ring.push(['near', box(r.left - d * (W + GAP), midY + k * (H + GAP))], ['near', box(r.right + (d - 1) * (W + GAP) + GAP, midY + k * (H + GAP))]);
       }
       const spot = ring.find(([, b]) => clearOf(b, placed, all));
-      if (spot) return take(spot[0], spot[1]);
+      if (spot) return take(i, spot[0], spot[1]);
     }
     // 5. Nowhere left (the window is full of targets): its edge, whatever it covers.
-    take(edge[0], edge[1]);
+    take(i, edge[0], edge[1]);
   });
   return out;
 }

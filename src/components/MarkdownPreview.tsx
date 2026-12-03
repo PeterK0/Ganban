@@ -29,12 +29,14 @@ const KATEX_SCHEMA = {
 };
 import { customEmojiUrl } from '../lib/emoji';
 import { useHostApi } from '../lib/hostApi';
+import { useOpenFile } from '../lib/openFile';
 
 interface MarkdownPreviewProps {
   content: string;
   className?: string;
   /** Called when a user clicks a `/files/<id>` link (a non-image reference to an
-   * attached file). When unset, such links fall back to opening in a new tab.
+   * attached file). When unset, the file opens in Ganban's viewer (lib/openFile), named by
+   * the link's text.
    * Image refs (`![...](/files/<id>)`) are handled by DaemonImage, not this. */
   onFileOpen?: (attachmentId: number) => void;
 }
@@ -88,7 +90,10 @@ function DaemonImage({ src, alt }: { src?: string; alt?: string }) {
 // NOTE: `a` is built per-MarkdownPreview call (not hoisted) so it can close over
 // the optional `onFileOpen` callback — the only component that needs per-instance
 // state. The rest are pure renderers and stay hoisted.
-function buildComponents(onFileOpen?: (id: number) => void): Components {
+/** A link's text, for a file's name (`[report.pdf](/files/7)`). */
+const textOf = (c: unknown): string => (typeof c === 'string' || typeof c === 'number' ? String(c) : Array.isArray(c) ? c.map(textOf).join('') : '');
+
+function buildComponents(onFileOpen?: (id: number, name: string) => void): Components {
   return {
   a: ({ node, ...props }: any) => {
     const href: string = props.href ?? '';
@@ -101,7 +106,7 @@ function buildComponents(onFileOpen?: (id: number) => void): Components {
         <a
           {...props}
           href={undefined}
-          onClick={(e) => { e.preventDefault(); onFileOpen(Number(m[1])); }}
+          onClick={(e) => { e.preventDefault(); onFileOpen(Number(m[1]), textOf(props.children).trim()); }}
           className="text-primary hover:underline break-all cursor-pointer"
         />
       );
@@ -165,9 +170,13 @@ function MarkdownPreview({ content, className = '', onFileOpen }: MarkdownPrevie
   // markdown tree.
   const cbRef = useRef(onFileOpen);
   cbRef.current = onFileOpen;
+  const openInApp = useOpenFile();
   const components = useMemo(
-    () => buildComponents((id: number) => cbRef.current?.(id)),
-    [],
+    () =>
+      buildComponents((id: number, name: string) =>
+        cbRef.current ? cbRef.current(id) : openInApp({ kind: 'attachment', id, name: name || `File ${id}` }),
+      ),
+    [openInApp],
   );
   return (
     <div className={`prose prose-sm max-w-[72ch] prose-invert break-words ${className}`}>

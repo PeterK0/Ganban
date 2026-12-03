@@ -7,13 +7,13 @@ import {
   listProjectAttachments,
   uploadProjectFile,
   deleteProjectFile,
-  downloadProjectFile,
-  downloadSharedFile,
   reindexProject,
   type ProjectFile,
   type ProjectAttachment,
 } from "../../lib/daemon";
 import { useNav } from "../nav";
+import FileViewer from "../../components/viewer/FileViewer";
+import { getActiveWorkspaceId } from "../../lib/workspaces";
 import {
   Badge,
   EmptyState,
@@ -168,14 +168,16 @@ export default function ProjectFilesScreen({ project }: { project: Project }) {
     }
   }
 
-  async function onDownload(r: Row) {
-    try {
-      if (r.kind === "project") await downloadProjectFile(r.id, r.name);
-      else await downloadSharedFile(r.id, r.name);
-    } catch (e) {
-      setActionErr(`Download failed: ${errMsg(e)}`);
-    }
+  /** A tap opens the file full-screen in the viewer (its Download is there too). */
+  function onOpen(r: Row) {
+    const file = { ws: getActiveWorkspaceId(), kind: r.kind === "project" ? "project" : "attachment", id: r.id, name: r.name, type: r.type, size: r.size } as const;
+    nav.push(
+      <Screen title={r.name} onBack={nav.pop}>
+        <FileViewer file={file} />
+      </Screen>,
+    );
   }
+
 
   async function onReindex() {
     setIndexing(true);
@@ -268,7 +270,7 @@ export default function ProjectFilesScreen({ project }: { project: Project }) {
               {g.rows.map((r) => (
                 <div key={`${r.kind}-${r.id}`} className="flex items-center gap-3 pl-4 pr-1 py-2 min-h-[60px] border-b border-gilt-b">
                   <span className="text-xl shrink-0">{fileGlyph(r.name, r.type)}</span>
-                  <button onClick={() => onDownload(r)} className="flex-1 min-w-0 min-h-[44px] text-left active:opacity-60">
+                  <button onClick={() => onOpen(r)} className="flex-1 min-w-0 min-h-[44px] text-left active:opacity-60">
                     <div className="text-[15px] truncate flex items-center gap-2">
                       <span className="truncate">{r.name}</span>
                       {r.kind === "task" && groupBy === "All" && r.taskTitle && (

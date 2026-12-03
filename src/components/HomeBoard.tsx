@@ -426,6 +426,7 @@ function HomeBoard({
               <NewButtons onPick={setNewKind} />
               <button
                 onClick={() => setDetailHidden((v) => !v)}
+                data-kb="editor-toggle"
                 className="g-btn g-btn-gilt"
                 title={detailHidden ? 'Show the detail panel' : 'Hide the detail panel'}
               >
@@ -740,6 +741,7 @@ function HomeBoard({
           flush={detailFlush}
           onChanged={() => void load()}
           onOpenProject={onOpenProject}
+          hidden={detailHidden}
           onClose={() => setDetailHidden(true)}
           emptyHint="Click a tile above, a project, or an event to preview it here — linked tasks and events stay navigable with the ‹ › buttons."
         />

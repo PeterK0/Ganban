@@ -1,6 +1,6 @@
 [package]
 name = "ganban-server"
-version = "1.0.14"
+version = "1.0.15"
 license = "AGPL-3.0-only"
 edition = "2021"
 description = "Headless HTTP daemon exposing the Ganban core over the trusted tailnet"
@@ -27,6 +27,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 tokio-util = { version = "0.7", features = ["io"] }
+# A stored file's type from its name, when none was recorded (file_bytes.rs).
+mime_guess = "2"
 # ServiceExt::oneshot on tower-http's ServeFile: the client-update downloads (Range).
 tower = { version = "0.5", features = ["util"] }
 dirs = "5"

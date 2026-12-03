@@ -113,6 +113,7 @@ mod email;
 #[cfg(feature = "tab-email")]
 mod email_oauth;
 mod events;
+mod file_bytes;
 mod finance_rates;
 mod finance_reminder;
 mod finance_suggest_job;
@@ -1317,34 +1318,43 @@ async fn upload_file(
     log.finish(stored, |a| a.storage_size.max(0) as u64).map(Json)
 }
 
-/// Download a shared attachment's bytes (any member of its project).
+/// `?inline=1` on a byte route: show a safe type in place (file_bytes.rs).
+#[derive(Deserialize)]
+struct BytesQuery {
+    #[serde(default)]
+    inline: Option<String>,
+}
+
+impl BytesQuery {
+    fn inline(&self) -> bool {
+        matches!(self.inline.as_deref(), Some("1" | "true"))
+    }
+}
+
+/// A stored file's bytes, with ranges and HEAD, for whoever may read it (file_bytes.rs).
+async fn serve_file(
+    db: &Db,
+    root: &StorageRoot,
+    reader: &file_bytes::FileReader,
+    file: file_bytes::FileRef,
+    headers: &axum::http::HeaderMap,
+    q: &BytesQuery,
+) -> Result<Response, ApiError> {
+    reader.of(db, file).await?;
+    file_bytes::serve(db, &root.0, file, headers, q.inline()).await
+}
+
+/// Download a shared attachment's bytes (any member of its project who sees its task).
 async fn download_file(
     State(db): State<Db>,
     Extension(root): Extension<StorageRoot>,
-    AuthDownload(user): AuthDownload,
+    reader: file_bytes::FileReader,
     Path(id): Path<i64>,
+    Query(q): Query<BytesQuery>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Response, ApiError> {
-    let project_id = storage::attachment_project(&db, id).await?;
-    require(&db, &user, project_id, auth::ROLE_MEMBER).await?;
-    sees(visibility::can_see_attachment(&db, commands::viewer_of(&user), id).await?)?;
-    let (file_name, file_type, path) = storage::shared_for_download(&db, &root.0, id).await?;
-    let file = tokio::fs::File::open(&path).await.map_err(|_| ApiError(AppError::NotFound("file".into())))?;
-    let body = axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(file));
-    // Content-Type is required for inline image rendering: a blob created from a
-    // fetch() response inherits the response's type, and an <img> won't render a
-    // blob typed as application/octet-stream (browsers don't sniff blob URLs).
-    // Fall back to octet-stream so non-image downloads still work.
-    let mime = file_type
-        .filter(|t| t.contains('/') && !t.trim().is_empty())
-        .unwrap_or_else(|| "application/octet-stream".to_string());
-    Ok((
-        [
-            (header::CONTENT_TYPE, mime),
-            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", sanitize_filename(&file_name))),
-        ],
-        body,
-    )
-        .into_response())
+    let file = file_bytes::FileRef { kind: ganban_core::file_text::StoredKind::Attachment, id };
+    serve_file(&db, &root, &reader, file, &headers, &q).await
 }
 
 /// The most one event file may be: events have no project, so no quota bounds them.
@@ -1405,25 +1415,13 @@ async fn event_file_upload(
 async fn event_file_download(
     State(db): State<Db>,
     Extension(root): Extension<StorageRoot>,
-    AuthDownload(user): AuthDownload,
+    reader: file_bytes::FileReader,
     Path(id): Path<i64>,
+    Query(q): Query<BytesQuery>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Response, ApiError> {
-    let f = storage::get_event_file(&db, id).await?;
-    sees(commands::events::sees_event(&db, &user, f.event_id).await?)?;
-    let (file_name, file_type, path) = storage::event_file_for_download(&db, &root.0, id).await?;
-    let file = tokio::fs::File::open(&path).await.map_err(|_| ApiError(AppError::NotFound("file".into())))?;
-    let body = axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(file));
-    let mime = file_type
-        .filter(|t| t.contains('/') && !t.trim().is_empty())
-        .unwrap_or_else(|| "application/octet-stream".to_string());
-    Ok((
-        [
-            (header::CONTENT_TYPE, mime),
-            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", sanitize_filename(&file_name))),
-        ],
-        body,
-    )
-        .into_response())
+    let file = file_bytes::FileRef { kind: ganban_core::file_text::StoredKind::Event, id };
+    serve_file(&db, &root, &reader, file, &headers, &q).await
 }
 
 #[derive(Deserialize)]
@@ -1835,29 +1833,13 @@ async fn project_files_move(
 async fn project_file_download(
     State(db): State<Db>,
     Extension(root): Extension<StorageRoot>,
-    AuthDownload(user): AuthDownload,
+    reader: file_bytes::FileReader,
     Path(fid): Path<i64>,
+    Query(q): Query<BytesQuery>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Response, ApiError> {
-    let pid = storage::project_file_project(&db, fid).await?;
-    require(&db, &user, pid, auth::ROLE_MEMBER).await?;
-    let (file_name, file_type, path) = storage::project_file_for_download(&db, &root.0, fid).await?;
-    let file = tokio::fs::File::open(&path).await.map_err(|_| ApiError(AppError::NotFound("file".into())))?;
-    let body = axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(file));
-    // Content-Type is required for inline image rendering (same fix as the
-    // /files/:id attachment route): a blob created from a fetch() response
-    // inherits the response's type, and an <img> won't render a blob typed as
-    // application/octet-stream.
-    let mime = file_type
-        .filter(|t| t.contains('/') && !t.trim().is_empty())
-        .unwrap_or_else(|| "application/octet-stream".to_string());
-    Ok((
-        [
-            (header::CONTENT_TYPE, mime),
-            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", sanitize_filename(&file_name))),
-        ],
-        body,
-    )
-        .into_response())
+    let file = file_bytes::FileRef { kind: ganban_core::file_text::StoredKind::Project, id: fid };
+    serve_file(&db, &root, &reader, file, &headers, &q).await
 }
 
 // ============== Handlers ==============

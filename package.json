@@ -1,7 +1,7 @@
 {
   "name": "ganban",
   "private": true,
-  "version": "1.0.14",
+  "version": "1.0.15",
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
@@ -30,6 +30,7 @@
     "test:doclinks": "node scripts/check-doc-links.mjs",
     "test:recur": "node scripts/test-recur.mjs",
     "test:atlasfiles": "node scripts/test-atlas-files.mjs",
+    "test:fileaccess": "node scripts/test-file-access.mjs",
     "test:filelocation": "node scripts/test-file-location.mjs",
     "test:hosterror": "node scripts/test-host-error.mjs",
     "test:noconsole": "node scripts/test-no-console.mjs",
@@ -61,6 +62,10 @@
     "test:hostbound": "node scripts/test-host-bound.mjs",
     "test:keymap": "node scripts/test-keymap.mjs",
     "test:leap": "node scripts/test-leap.mjs",
+    "test:vim": "node scripts/test-vim.mjs",
+    "test:scrollview": "node scripts/test-scrollview.mjs",
+    "test:fileview": "node scripts/test-file-view.mjs",
+    "test:viewerzoom": "node scripts/test-viewer-zoom.mjs",
     "test:all": "node scripts/test-all.mjs",
     "qa:smoke": "node scripts/qa-smoke.mjs"
   },

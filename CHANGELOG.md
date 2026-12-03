@@ -9,6 +9,52 @@ Apps that update from their host carry a build number as the patch version (`1.0
 
 ## [Unreleased]
 
+## [1.0.15] - 2026-12-03
+
+### Added
+
+- **Open files inside Ganban.** Markdown, text and code, web pages, PDFs, images, video and audio open in the side
+  pane: double-click a file in Files, press Enter on it, or click a file link in a description or a comment. ⤢ fills
+  the window and ↗ opens the file in a window of its own, so a video can play while you work.
+- **Edit a Markdown or text file in place** and save it back (⌘/Ctrl+Enter). If the file changed since you opened
+  it, you choose whose version to keep. The vim keys work there too when they are on.
+- **Web pages open sealed off from Ganban:** they can't reach the app or your sign-in, their scripts are off until
+  you switch them on for that file, and they get no network either way. A page's own relative files don't load.
+  In the desktop app on Windows and Linux a page's scripts never run inside the app; it offers to open the page in
+  your browser.
+- **Zoom in the viewer:** − and + in its bar (a click on the percentage resets it), ⌘/Ctrl with + − 0, or a pinch,
+  for Markdown, text, code, web pages, PDFs and images. Each kind remembers its zoom on this device.
+- **Desktop app: video and audio stored on another host play through the app,** and a download goes straight to
+  the place you choose, with progress, instead of through memory.
+- **Video and audio play and seek** with your system's own player and a speed control. A format it can't play says
+  so and offers the download. Big downloads in a browser or on the phone no longer fill memory first.
+- **Vim keys in text fields.** Turn on Settings › Keyboard › "Vim keys in text fields" (off by default, its own
+  switch). Descriptions, comments, notes and chat boxes then take Neovim's keys: a field starts in Insert, Esc
+  gives Normal (a gold block cursor and a NORMAL mark in the corner), Esc again leaves the field. Moves and counts,
+  d / c / y with moves and text objects (ciw, di", dap), the dot, undo and redo, Visual mode and / search work as in
+  Neovim. One-line boxes stay plain.
+- **Move between panes with Ctrl+W then h, l or w,** as in vim (desktop app): the sidebar, the list and the open task.
+  The pane you're in has a thin gold edge, **f** labels it and the scroll keys scroll it. **e** shows or hides the
+  task pane and **Ctrl+W c** closes it; both save first.
+- **Settings › Keyboard has a search box,** and so has the **?** list.
+
+### Changed
+
+- **Leap's labels are tidier.** A row's labels (the top bar, a project's tabs, a toolbar) sit on one line, none
+  covers the window's own buttons, a task's description has a label that puts the cursor in it, and leaping or going
+  elsewhere closes a menu you opened.
+
+### Fixed
+
+- **A project's Home no longer overflows a narrower window.** With long task or chat titles in its cards, the page
+  was laid out wider than the window and cut off on the right (seen on a 14-inch MacBook).
+- **"What's new" and the ? shortcut list scroll again,** and so does any other long dialog: a dialog sized by its
+  content was cut off at the bottom instead of scrolling.
+- **Vim keys: the view follows the cursor.** gg, G, counted moves, search and undo bring the cursor's line into view
+  in the field, the task pane or the dialog, and Ctrl+d / Ctrl+u move the view with it.
+- **Hiding the editor pane saves the open task or event.** The Show editor / Hide editor button used to hide it
+  without saving.
+
 ## [1.0.14] - 2026-11-28
 
 ### Added

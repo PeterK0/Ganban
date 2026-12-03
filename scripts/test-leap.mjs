@@ -88,16 +88,51 @@ const sound = (name, targets, view = V, free) => {
 // A row of eight 24-pixel buttons 4 apart (the comment toolbar), with room above.
 const row8 = Array.from({ length: 8 }, (_, i) => ({ rect: R(400 + i * 28, 300, 24, 24) }));
 let pl = sound('a row of eight 24-px buttons', row8);
-eq(pl[0].place, 'left', 'the first button: its label to its left');
-ok(pl.slice(1).every((p) => p.place === 'above'), 'the others: above, none on its neighbour');
+ok(pl.every((p) => p.place === 'above'), 'a toolbar: every label above, none on its neighbour');
+eq(new Set(pl.map((p) => p.top)).size, 1, 'a toolbar: its labels on one line');
 // The same row with text above it (the page says it isn't free) and a field below (a target).
 const field = { rect: R(396, 326, 400, 120) };
 pl = sound('the toolbar between text and its field', [...row8, field], V, (i, b) => !(b.bottom <= 300 && b.top >= 280));
 ok(pl.slice(0, 8).every((p) => p.place !== 'inside' && p.place !== 'edge'), 'glyph buttons keep their glyphs clear: their labels go over the text above');
-// Denser: 16-px buttons 2 apart: labels alternate above and below.
+// Too dense for one line (16-px buttons 2 apart, narrower than a label): target by target.
 const dense = Array.from({ length: 10 }, (_, i) => ({ rect: R(200 + i * 18, 400, 16, 16) }));
 pl = sound('ten 16-px buttons 2 apart', dense);
-eq(pl.slice(1, 5).map((p) => p.place), ['above', 'below', 'above', 'below'], 'in a dense row they alternate above and below');
+eq(pl.slice(1, 5).map((p) => p.place), ['above', 'below', 'above', 'below'], 'a row too dense for one line alternates above and below');
+// A few dense ones still fit on one line, each label shifted right of the one before.
+pl = sound('three 16-px buttons 2 apart', dense.slice(0, 3));
+eq(new Set(pl.map((p) => p.top)).size, 1, 'three dense buttons: one line');
+// Rows: low targets side by side on one line; a list of rows is no row.
+eq(L.rowsOf([{ rect: R(0, 0, 40, 20) }, { rect: R(50, 1, 40, 19) }, { rect: R(400, 0, 40, 20) }, { rect: R(0, 40, 40, 20) }]), [[0, 1]], 'rowsOf: side by side, middles close, gaps under 160');
+eq(L.rowsOf(Array.from({ length: 5 }, (_, i) => ({ rect: R(0, i * 36, 600, 36) }))), [], 'rowsOf: a list of rows is no row');
+
+// The owner's window (desktop app on a Mac): the top bar with the traffic lights in its left
+// inset, a project's twelve tabs under it, the sidebar's rows and the page's toolbar.
+const lights = R(0, 0, 78, 60);
+const bar = [[86, 24], [114, 24], [140, 130], [280, 125], [428, 66], [500, 50], [556, 56], [618, 50], [690, 16], [718, 16], [746, 16], [774, 16], [802, 16], [836, 56], [910, 30], [958, 22], [1000, 22], [1028, 18], [1056, 110], [1180, 88], [1274, 16], [1294, 36]]
+  .map(([x, w]) => ({ rect: R(x, 11, w, 38), ink: R(x + 4, 22, Math.max(w - 8, 8), 16) }));
+const tabs = [[232, 68], [318, 64], [400, 92], [510, 68], [596, 60], [676, 72], [766, 78], [862, 86], [966, 84], [1068, 108], [1194, 46], [1300, 24]]
+  .map(([x, w]) => ({ rect: R(x, 61, w, 36), ink: R(x + 10, 71, w - 20, 16) }));
+const side = [R(10, 72, 210, 32), R(10, 108, 210, 32), R(10, 144, 210, 32)].map((rect) => ({ rect, ink: R(rect.left + 12, rect.top + 8, 100, 16) }));
+const toolbar = [[240, 90], [340, 90], [1240, 100]].map(([x, w]) => ({ rect: R(x, 110, w, 32) }));
+const owner = [...bar, ...side, ...tabs, ...toolbar];
+const ownerView = { ...V, avoid: [lights] };
+pl = sound("the owner's window: top bar, twelve tabs, sidebar, toolbar", owner, ownerView);
+const tabPl = pl.slice(bar.length + side.length, bar.length + side.length + tabs.length);
+eq(new Set(tabPl.map((p) => p.top)).size, 1, 'the twelve tabs: every label on the same line');
+eq(new Set(tabPl.map((p) => p.place)).size, 1, 'the twelve tabs: every label on the same side');
+eq(new Set(pl.slice(0, bar.length).map((p) => p.top)).size, 1, 'the top bar: every label on the same line');
+ok(pl.every((p) => !meet(boxOf(p), lights)), 'no label on the traffic lights');
+ok(boxOf(pl[0]).left >= 78, "Back's label right of the window's controls");
+// The bar's two ends apart (its read-outs between them are no targets): still one line.
+const ends = [...bar.slice(0, 4), ...bar.slice(-5)];
+pl = sound("the top bar's two ends, 600 px apart", [...ends, ...tabs], ownerView);
+eq(new Set(pl.slice(0, ends.length).map((p) => p.top)).size, 1, "the top bar's two ends: one line");
+// With text right under the tabs (the page says it isn't free), they still share a line.
+pl = sound('the tabs with text under them', owner, ownerView, (i, b) => !(b.top >= 97 && b.top < 108));
+eq(new Set(pl.slice(bar.length + side.length, bar.length + side.length + tabs.length).map((p) => p.top)).size, 1, 'with text under the tabs: still one line');
+// A pinned tab's or a task's own window: a 44-pixel strip with the lights in its inset.
+pl = sound("a task window's strip", [R(86, 8, 28, 28), R(118, 8, 28, 28), R(700, 8, 28, 28), R(732, 8, 28, 28)].map((rect) => ({ rect })), { width: 820, height: 860, avoid: [R(0, 0, 78, 44)] });
+ok(pl.every((p) => !meet(boxOf(p), R(0, 0, 78, 44))), "the task window's strip: no label on the lights");
 // A target at each edge and corner of the window.
 const edges = [R(0, 400, 30, 24), R(1410, 400, 30, 24), R(700, 0, 30, 24), R(700, 876, 30, 24), R(0, 0, 24, 24), R(1416, 876, 24, 24), R(-10, 600, 40, 24), R(1420, 300, 40, 24)];
 pl = sound('a target at each edge of the window', edges.map((rect) => ({ rect })));
@@ -211,6 +246,29 @@ eq([step.effect, st], [{ kind: 'cancel' }, L.IDLE], 's gives up after a moment')
 eq(go('j'), { kind: 'run', command: 'scroll.down' }, 'j scrolls down');
 eq(go('/'), { kind: 'run', command: 'act.search' }, '/ searches');
 eq(go('?'), { kind: 'run', command: 'act.help' }, '? lists the shortcuts');
+// Ctrl chords: Ctrl+w then a key moves between panes, with Ctrl still held or not.
+eq(go('Ctrl+w'), { kind: 'wait', prefix: 'Ctrl+w' }, 'Ctrl+w waits');
+eq(go('h'), { kind: 'run', command: 'pane.left' }, 'Ctrl+w h: the pane on the left');
+go('Ctrl+w');
+eq(go('Ctrl+l'), { kind: 'run', command: 'pane.right' }, 'Ctrl+w Ctrl+l: Ctrl still held');
+go('Ctrl+w');
+eq(go('w'), { kind: 'run', command: 'pane.cycle' }, 'Ctrl+w w: the next pane, round');
+go('Ctrl+w');
+eq(go('c'), { kind: 'run', command: 'pane.close' }, 'Ctrl+w c: close the pane');
+go('Ctrl+w');
+eq(go('z'), { kind: 'cancel' }, 'Ctrl+w then nothing bound cancels');
+eq(go('e'), { kind: 'run', command: 'pane.editor' }, 'e shows or hides the pane');
+eq(go('Ctrl+h'), { kind: 'pass' }, 'an unbound chord passes');
+// panes
+eq(L.paneStep(['sidebar', 'main', 'side'], 'side', 'left'), 'main', 'from the task, left: the content');
+eq(L.paneStep(['sidebar', 'main', 'side'], 'main', 'left'), 'sidebar', 'from the content, left: the sidebar');
+eq(L.paneStep(['sidebar', 'main', 'side'], 'sidebar', 'left'), 'sidebar', 'left stops at the end');
+eq(L.paneStep(['sidebar', 'main', 'side'], 'main', 'right'), 'side', 'from the content, right: the task');
+eq(L.paneStep(['sidebar', 'main', 'side'], 'side', 'right'), 'side', 'right stops at the end');
+eq(L.paneStep(['sidebar', 'main', 'side'], 'side', 'cycle'), 'sidebar', 'cycle goes round');
+eq(L.paneStep(['main', 'side'], 'sidebar', 'right'), 'side', 'from a pane gone: as from the content');
+eq(L.paneStep(['main'], null, 'left'), 'main', 'one pane: it stays');
+eq(L.paneStep([], null, 'cycle'), null, 'no pane: none');
 // a rebound leader
 const m2 = K.keymapOf(K.rebind(K.DEFAULT_SETTINGS, 'leap', ';').settings);
 eq(L.press(L.IDLE, 'f', m2).effect, { kind: 'pass' }, 'f does nothing once the leader moved');

@@ -1072,7 +1072,7 @@ function BoardMenu({ board, onChanged }: { board: ModelBoard; onChanged: () => v
       <button onClick={() => setOpen((v) => !v)} className="g-iconbtn !w-8 !h-8">⋯</button>
       {open && (
         <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} data-dismiss />
           <div className="absolute right-0 top-7 z-50 bg-base border border-gilt-a rounded shadow-lg py-1 w-32">
             <button onClick={() => setEditing(true)} className="w-full text-left min-h-8 px-3 text-xs hover:bg-surface-0 text-text">Edit…</button>
             <button onClick={async () => { await deleteModelBoard(board.id); onChanged(); }} className="w-full text-left min-h-8 px-3 text-xs hover:bg-surface-0 text-error">Delete</button>
@@ -1212,7 +1212,7 @@ function SectionMenu({ section, onChanged }: { section: ModelSection; onChanged:
       <button onClick={() => setOpen((v) => !v)} className="g-iconbtn !w-8 !h-8">⋯</button>
       {open && (
         <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} data-dismiss />
           <div className="absolute right-0 top-7 z-50 bg-base border border-gilt-a rounded shadow-lg py-1 w-32">
             <button onClick={() => setEditing(true)} className="w-full text-left min-h-8 px-3 text-xs hover:bg-surface-0 text-text">Edit…</button>
             <button onClick={async () => { await deleteModelSection(section.id); onChanged(); }} className="w-full text-left min-h-8 px-3 text-xs hover:bg-surface-0 text-error">Delete</button>

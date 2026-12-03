@@ -272,8 +272,11 @@ function ProjectHome({ onGo }: { onGo: (t: Tab, chatId?: number) => void }) {
   };
 
   return (
-    <div className="flex-1 flex min-h-0">
-      <ScrollArea className="flex-1 overflow-y-auto bg-mantle">
+    // min-w-0 on both: without it this row can't be narrower than its content's widest
+    // unbroken line (a long task or chat title in the cards below, which truncate), so on a
+    // narrower window the whole page was laid out wider than the window and cut off.
+    <div className="flex-1 flex min-h-0 min-w-0">
+      <ScrollArea className="flex-1 min-w-0 overflow-y-auto bg-mantle">
         <div className="px-8 pt-7 pb-16 flex flex-col gap-7">
           <div className="flex items-start justify-between gap-4 flex-wrap">
             <div className="min-w-0 flex items-start gap-4">
@@ -291,6 +294,7 @@ function ProjectHome({ onGo }: { onGo: (t: Tab, chatId?: number) => void }) {
               <NewButtons onPick={setNewKind} />
               <button
                 onClick={() => setDetailHidden((v) => !v)}
+                data-kb="editor-toggle"
                 className="g-btn g-btn-ghost g-btn-sm shrink-0"
                 title={detailHidden ? 'Show the detail panel' : 'Hide the detail panel'}
               >
@@ -618,6 +622,7 @@ function ProjectHome({ onGo }: { onGo: (t: Tab, chatId?: number) => void }) {
         <DetailPane
           controller={detail}
           onChanged={reload}
+          hidden={detailHidden}
           onClose={() => setDetailHidden(true)}
           emptyHint="Click a task or event to preview it here — linked items stay navigable with the ‹ › buttons."
         />

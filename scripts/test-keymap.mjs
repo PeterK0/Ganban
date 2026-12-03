@@ -69,7 +69,7 @@ eq(d.leap, 'f', 'the leader is f');
 eq([d['goto.home'], d['scroll.top'], d['scroll.bottom'], d['act.search'], d['act.help']], ['g h', 'g g', 'G', '/', '?'], 'the default keys');
 const all = Object.values(d);
 eq(all.filter((k, i) => all.some((o, j) => j !== i && (o === k || o.startsWith(k + ' ')))), [], 'the defaults never clash');
-eq([...K.prefixes(d)], ['g', 's'], 'g and s are the prefixes');
+eq([...K.prefixes(d)], ['g', 's', 'Ctrl+w'], 'g, s and Ctrl+w are the prefixes');
 eq([d['task.next'], d['task.prev'], d['status.todo'], d['status.inProgress'], d['status.done'], d['status.blocked']], ['J', 'K', 's t', 's p', 's d', 's b'], 'the Tasks keys');
 eq(K.commandFor(d, 'J'), 'task.next', 'J is the next task');
 eq(K.commandFor(d, 'j'), 'scroll.down', 'j is still a scroll');
@@ -122,6 +122,55 @@ eq(K.parseSettings('{"on":true,"keys":{"scroll.down":"x","act.newTask":"j"}}'), 
 eq(K.parseSettings('{"on":true,"keys":{"act.newTask":"x","act.timer":"x"}}'), { on: true, keys: {} }, 'two changes on one key both go back');
 eq(K.parseSettings('{"on":true,"keys":{"leap":"f j"}}'), { on: true, keys: {} }, 'a two-key leader is refused');
 eq(K.parseSettings(K.serializeSettings({ on: true, keys: { leap: ';' } })), { on: true, keys: { leap: ';' } }, 'round trip');
+eq(K.parseSettings('{"on":false,"keys":{},"vim":true}'), { on: false, keys: {}, vim: true }, 'vim keys in fields have their own switch');
+eq(K.parseSettings('{"on":true,"vim":"yes"}'), { on: true, keys: {} }, 'only true turns vim keys on');
+eq(K.parseSettings(K.serializeSettings({ on: false, keys: {}, vim: true })).vim, true, 'vim keys: round trip');
+
+// ----- Caps Lock: a letter's case comes from Shift
+eq(key('J', 'KeyJ'), 'j', 'Caps Lock on, no Shift: j is still j');
+eq(key('j', 'KeyJ', true), 'J', 'Caps Lock on with Shift: J');
+eq(key('G', 'KeyG'), 'g', 'Caps Lock on: G reads g');
+
+// ----- Ctrl chords (Ctrl+w then h: the pane on the left)
+const chord = (k, code, mods = {}) => K.chordName({ key: k, code, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, ...mods });
+eq(chord('w', 'KeyW', { ctrlKey: true }), 'Ctrl+w', 'Ctrl+W is Ctrl+w');
+eq(chord('ц', 'KeyW', { ctrlKey: true }), 'Ctrl+w', 'a Cyrillic layout: by its place');
+eq(chord('w', 'KeyW'), null, 'no Ctrl: no chord');
+eq(chord('w', 'KeyW', { ctrlKey: true, metaKey: true }), null, 'Ctrl with Cmd: no chord');
+eq(chord('W', 'KeyW', { ctrlKey: true, shiftKey: true }), null, 'Ctrl+Shift: no chord');
+eq(chord('[', 'BracketLeft', { ctrlKey: true }), null, 'Ctrl and a sign: no chord');
+eq(K.showKeys('Ctrl+w h'), ['Ctrl+W', 'h'], 'a chord shows as Ctrl+W');
+ok(K.validKeys('Ctrl+w h') && K.validKeys('Ctrl+e'), 'a chord is a valid key');
+ok(!K.validKeys('Ctrl+W') && !K.validKeys('Alt+w') && !K.validKeys('Ctrl+w h j'), 'not a capital chord, Alt, or three keys');
+const dm = K.keymapOf(K.DEFAULT_SETTINGS);
+eq([dm['pane.left'], dm['pane.right'], dm['pane.cycle'], dm['pane.close'], dm['pane.editor']], ['Ctrl+w h', 'Ctrl+w l', 'Ctrl+w w', 'Ctrl+w c', 'e'], 'the pane keys, as in vim');
+const ime = { isComposing: false, imeKey: false };
+ok(K.chordActs('Ctrl+w', ime, dm), 'Ctrl+w starts a binding: it acts (in a field too)');
+ok(!K.chordActs('Ctrl+w', { ...ime, isComposing: true }, dm), 'not while an IME composes');
+ok(!K.chordActs('Ctrl+a', ime, dm), 'an unbound chord is not ours (Ctrl+A selects all)');
+ok(K.browserTakes('Ctrl+w h') && !K.browserTakes('Ctrl+e h') && !K.browserTakes('e'), 'a browser keeps Ctrl+W');
+let rb = K.rebind(K.DEFAULT_SETTINGS, 'pane.left', 'Ctrl+e h');
+ok(rb.ok, 'Ctrl+w h can move to Ctrl+e h (a browser keeps Ctrl+W)');
+rb = K.rebind(K.DEFAULT_SETTINGS, 'pane.left', 'Ctrl+w l');
+eq(rb.ok ? 'ok' : rb.error, '“Ctrl+w l” is already To the pane on the right (Ctrl+w l).', 'a chord clash names the other');
+rb = K.rebind(K.DEFAULT_SETTINGS, 'leap', 'Ctrl+f');
+ok(!rb.ok, 'the leader takes no Ctrl');
+eq(K.parseSettings('{"on":true,"keys":{"leap":"Ctrl+f","pane.cycle":"Ctrl+e e"}}'), { on: true, keys: { 'pane.cycle': 'Ctrl+e e' } }, 'stored chords: kept, but not as the leader');
+eq(K.rebind(K.DEFAULT_SETTINGS, 'pane.editor', 'j').ok, false, 'e moved to j clashes with scrolling');
+
+// ----- the list's search
+const m = (name, keys, q) => K.shortcutMatches(name, keys, q);
+ok(m('Go to Home', 'g h', ''), 'an empty search shows all');
+ok(m('Scroll To the bottom', 'G', 'bottom the'), 'words in any order');
+ok(m('Panes To the pane on the left', 'Ctrl+w h', 'PANE LEFT'), 'any case');
+ok(m('Évènements', 'g e', 'evene'), 'any accents');
+ok(!m('Go to Home', 'g h', 'home projects'), 'every word must be there');
+ok(m('Scroll To the bottom', 'G', 'G') && !m('Scroll Down a few lines', 'j', 'G'), 'by its key: G is Shift+G only');
+ok(m('Scroll To the bottom', 'G', 'shift+g'), 'by its shown key, any case');
+ok(m('Go to Home', 'g h', 'g h') && m('Go to Home', 'g h', 'gh'), 'a sequence, with or without its space');
+ok(m('Go to Home', 'g h', 'g') && m('Scroll To the top', 'g g', 'g'), 'g: every key starting with g');
+ok(m('Panes To the pane on the left', 'Ctrl+w h', 'ctrl+w') && m('Panes To the pane on the left', 'Ctrl+w h', 'Ctrl+W h'), 'Ctrl+W: the pane keys');
+ok(!m('Act Search', '/', 'ctrl+w'), 'Ctrl+W is no other key');
 
 console.log(`keymap: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

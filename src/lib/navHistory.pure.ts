@@ -42,6 +42,8 @@ export function targetKey(t: DetailTarget): string {
       return `project:${t.project.workspaceId ?? ''}:${t.project.id}`;
     case 'day':
       return `day:${t.date}:${t.scopeProjectId ?? ''}`;
+    case 'file':
+      return `file:${t.file.ws}:${t.file.kind}:${t.file.id}`;
   }
 }
 

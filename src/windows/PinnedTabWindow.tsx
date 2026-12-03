@@ -60,7 +60,7 @@ export default function PinnedTabWindow({ ws, projectId, tab, sub }: { ws: strin
         {/* macOS overlays the title bar: a strip to move the window by, clear of
             the traffic lights. Other platforms keep their native title bar. */}
         {titleInset > 0 && (
-          <div className="flex-none h-[44px] flex items-center justify-center px-4 bg-crust border-b border-gilt-b text-[13px] text-subtext-0 truncate" data-tauri-drag-region>
+          <div className="flex-none h-[44px] flex items-center justify-center px-4 bg-crust border-b border-gilt-b text-[13px] text-subtext-0 truncate" data-tauri-drag-region data-title-inset={titleInset}>
             {project?.name ?? ''}
           </div>
         )}
